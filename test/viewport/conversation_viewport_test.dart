@@ -73,4 +73,56 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'controller locates stable IDs after replacement and supports repeat intents',
+    (tester) async {
+      final controller = ConversationController();
+      final initialItems = items(30);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              height: 180,
+              child: ConversationViewport(
+                items: initialItems,
+                controller: controller,
+                behavior: const ConversationBehavior(
+                  initialPosition: InitialConversationPosition.none,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(controller.isAttached, isTrue);
+      expect(await controller.scrollToItem('item-20', animated: false), isTrue);
+      expect(await controller.scrollToItem('item-20', animated: false), isTrue);
+      await tester.pump();
+
+      final replacement = initialItems
+          .map((item) => item.copyWith())
+          .toList(growable: false);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              height: 180,
+              child: ConversationViewport(
+                items: replacement,
+                controller: controller,
+                behavior: const ConversationBehavior(
+                  initialPosition: InitialConversationPosition.none,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(await controller.scrollToItem('item-20', animated: false), isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
