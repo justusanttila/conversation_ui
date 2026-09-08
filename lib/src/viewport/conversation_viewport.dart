@@ -57,6 +57,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
   final ScrollController _scrollController = ScrollController();
   final ListController _listController = ListController();
   bool _nearBottom = false;
+  bool _hasPublishedNearBottom = false;
   double _previousKeyboardInset = 0;
   int _scrollGeneration = 0;
 
@@ -77,6 +78,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
         case InitialConversationPosition.none:
           break;
       }
+      _updateNearBottom();
     });
   }
 
@@ -125,6 +127,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
   void _attachController(ConversationController controller) {
     controller.attach(
       scrollToBottom: _scrollToBottom,
+      scrollToTop: _scrollToTop,
       scrollToItem: _scrollToItem,
       cancelScroll: _cancelScroll,
       isNearBottom: _isNearBottom,
@@ -204,6 +207,21 @@ class _ConversationViewportState extends State<ConversationViewport> {
     }
   }
 
+  Future<bool> _scrollToTop(bool animated) async {
+    if (!mounted || !_scrollController.hasClients) return false;
+    final generation = ++_scrollGeneration;
+    if (animated && !widget.behavior.reducedMotion) {
+      await _scrollController.animateTo(
+        0,
+        duration: widget.behavior.scrollDuration,
+        curve: Curves.fastOutSlowIn,
+      );
+    } else {
+      _scrollController.jumpTo(0);
+    }
+    return generation == _scrollGeneration;
+  }
+
   Future<bool> _scrollToItem(
     ConversationItemId id,
     bool animated,
@@ -244,8 +262,9 @@ class _ConversationViewportState extends State<ConversationViewport> {
   void _updateNearBottom() {
     if (!_scrollController.hasClients) return;
     final isNear = _isNearBottom(widget.behavior.nearBottomThreshold);
-    if (isNear == _nearBottom) return;
+    if (_hasPublishedNearBottom && isNear == _nearBottom) return;
     _nearBottom = isNear;
+    _hasPublishedNearBottom = true;
     widget.controller.setNearBottom(isNear);
     widget.onNearBottomChanged?.call(isNear);
   }

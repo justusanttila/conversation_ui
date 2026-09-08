@@ -6,6 +6,7 @@ void main() {
     final controller = ConversationController();
 
     expect(await controller.scrollToBottom(), isFalse);
+    expect(await controller.scrollToTop(), isFalse);
     expect(await controller.scrollToItem('missing'), isFalse);
     expect(await controller.ensureStreamingItemVisible(), isFalse);
     expect(controller.isNearBottom(), isFalse);
@@ -16,6 +17,7 @@ void main() {
     var calls = 0;
     controller.attach(
       scrollToBottom: (_) async => ++calls > 0,
+      scrollToTop: (_) async => true,
       scrollToItem: (_, _, _) async => true,
       cancelScroll: () {},
       isNearBottom: (threshold) => threshold == 12,
@@ -23,6 +25,7 @@ void main() {
 
     expect(await controller.scrollToBottom(), isTrue);
     expect(await controller.scrollToBottom(), isTrue);
+    expect(await controller.scrollToTop(), isTrue);
     expect(calls, 2);
     expect(controller.isNearBottom(threshold: 12), isTrue);
     expect(controller.isNearBottom(threshold: 13), isFalse);

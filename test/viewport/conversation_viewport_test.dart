@@ -125,4 +125,59 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('controller scrolls to the actual viewport top', (tester) async {
+    final controller = ConversationController();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 180,
+            child: ConversationViewport(
+              items: items(30),
+              controller: controller,
+              behavior: const ConversationBehavior(
+                initialPosition: InitialConversationPosition.none,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await controller.scrollToBottom(animated: false);
+    await tester.pumpAndSettle();
+    final scrollable = tester
+        .stateList<ScrollableState>(find.byType(Scrollable))
+        .singleWhere((candidate) => candidate.position.maxScrollExtent > 0);
+    expect(scrollable.position.pixels, greaterThan(0));
+
+    expect(await controller.scrollToTop(), isTrue);
+    await tester.pump();
+    expect(scrollable.position.pixels, 0);
+  });
+
+  testWidgets('publishes the initial away-from-bottom state', (tester) async {
+    final nearBottomStates = <bool>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 180,
+            child: ConversationViewport(
+              items: items(30),
+              controller: ConversationController(),
+              behavior: const ConversationBehavior(
+                initialPosition: InitialConversationPosition.none,
+              ),
+              onNearBottomChanged: nearBottomStates.add,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(nearBottomStates, contains(false));
+  });
 }

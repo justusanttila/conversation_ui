@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../model/conversation_item.dart';
 
 typedef ConversationScrollToBottom = Future<bool> Function(bool animated);
+typedef ConversationScrollToTop = Future<bool> Function(bool animated);
 typedef ConversationScrollToItem =
     Future<bool> Function(
       ConversationItemId id,
@@ -15,6 +16,7 @@ typedef ConversationNearBottom = bool Function(double? threshold);
 /// A hook-free, implementation-private seam for controlling a viewport.
 class ConversationController extends ChangeNotifier {
   ConversationScrollToBottom? _scrollToBottom;
+  ConversationScrollToTop? _scrollToTop;
   ConversationScrollToItem? _scrollToItem;
   ConversationCancelScroll? _cancelScroll;
   ConversationNearBottom? _isNearBottom;
@@ -25,6 +27,9 @@ class ConversationController extends ChangeNotifier {
 
   Future<bool> scrollToBottom({bool animated = true}) =>
       _scrollToBottom?.call(animated) ?? Future<bool>.value(false);
+
+  Future<bool> scrollToTop({bool animated = false}) =>
+      _scrollToTop?.call(animated) ?? Future<bool>.value(false);
 
   Future<bool> scrollToItem(
     ConversationItemId id, {
@@ -42,11 +47,13 @@ class ConversationController extends ChangeNotifier {
 
   void attach({
     required ConversationScrollToBottom scrollToBottom,
+    required ConversationScrollToTop scrollToTop,
     required ConversationScrollToItem scrollToItem,
     required ConversationCancelScroll cancelScroll,
     ConversationNearBottom? isNearBottom,
   }) {
     _scrollToBottom = scrollToBottom;
+    _scrollToTop = scrollToTop;
     _scrollToItem = scrollToItem;
     _cancelScroll = cancelScroll;
     _isNearBottom = isNearBottom;
@@ -54,6 +61,7 @@ class ConversationController extends ChangeNotifier {
 
   void detach() {
     _scrollToBottom = null;
+    _scrollToTop = null;
     _scrollToItem = null;
     _cancelScroll = null;
     _isNearBottom = null;
