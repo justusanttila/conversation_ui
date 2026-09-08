@@ -1,0 +1,64 @@
+import 'package:flutter/foundation.dart';
+
+import '../model/conversation_item.dart';
+
+typedef ConversationScrollToBottom = Future<bool> Function(bool animated);
+typedef ConversationScrollToItem =
+    Future<bool> Function(
+      ConversationItemId id,
+      bool animated,
+      double alignment,
+    );
+typedef ConversationCancelScroll = void Function();
+
+/// A hook-free, implementation-private seam for controlling a viewport.
+class ConversationController extends ChangeNotifier {
+  ConversationScrollToBottom? _scrollToBottom;
+  ConversationScrollToItem? _scrollToItem;
+  ConversationCancelScroll? _cancelScroll;
+  bool _nearBottom = false;
+
+  bool get isAttached => _scrollToBottom != null;
+  bool get nearBottom => _nearBottom;
+
+  Future<bool> scrollToBottom({bool animated = true}) =>
+      _scrollToBottom?.call(animated) ?? Future<bool>.value(false);
+
+  Future<bool> scrollToItem(
+    ConversationItemId id, {
+    bool animated = true,
+    double alignment = 0.1,
+  }) =>
+      _scrollToItem?.call(id, animated, alignment) ?? Future<bool>.value(false);
+
+  Future<bool> ensureStreamingItemVisible() => scrollToBottom();
+
+  bool isNearBottom({double? threshold}) => _nearBottom;
+
+  void cancelActiveScroll() => _cancelScroll?.call();
+
+  void attach({
+    required ConversationScrollToBottom scrollToBottom,
+    required ConversationScrollToItem scrollToItem,
+    required ConversationCancelScroll cancelScroll,
+  }) {
+    _scrollToBottom = scrollToBottom;
+    _scrollToItem = scrollToItem;
+    _cancelScroll = cancelScroll;
+  }
+
+  void detach() {
+    _scrollToBottom = null;
+    _scrollToItem = null;
+    _cancelScroll = null;
+    _setNearBottom(false);
+  }
+
+  void setNearBottom(bool value) => _setNearBottom(value);
+
+  void _setNearBottom(bool value) {
+    if (_nearBottom == value) return;
+    _nearBottom = value;
+    notifyListeners();
+  }
+}

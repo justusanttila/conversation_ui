@@ -1,0 +1,418 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:super_sliver_list/super_sliver_list.dart';
+
+import '../configuration/conversation_action_policy.dart';
+import '../configuration/conversation_behavior.dart';
+import '../configuration/conversation_builders.dart';
+import '../content/conversation_card.dart';
+import '../content/markdown_block_view.dart';
+import '../content/status_block_view.dart';
+import '../content/text_block_view.dart';
+import '../controller/conversation_controller.dart';
+import '../model/conversation_block.dart';
+import '../model/conversation_item.dart';
+import '../theme/conversation_theme.dart';
+
+/// A virtualized, stable-ID conversation list with private scroll mechanics.
+class ConversationViewport extends StatefulWidget {
+  final List<ConversationItem> items;
+  final ConversationController controller;
+  final ConversationItemId? streamingItemId;
+  final double bottomInset;
+  final ConversationBehavior behavior;
+  final ConversationBuilders builders;
+  final ConversationThemeData theme;
+  final ConversationActionPolicy? actions;
+  final ValueChanged<bool>? onNearBottomChanged;
+
+  ConversationViewport({
+    super.key,
+    required this.items,
+    required this.controller,
+    this.streamingItemId,
+    this.bottomInset = 0,
+    this.behavior = const ConversationBehavior.chat(),
+    this.builders = const ConversationBuilders(),
+    this.theme = const ConversationThemeData(),
+    this.actions,
+    this.onNearBottomChanged,
+  }) : assert(bottomInset >= 0),
+       assert(
+         _hasUniqueIds(items),
+         'ConversationViewport item IDs must be unique.',
+       );
+
+  static bool _hasUniqueIds(List<ConversationItem> items) {
+    final ids = <ConversationItemId>{};
+    return items.every((item) => ids.add(item.id));
+  }
+
+  @override
+  State<ConversationViewport> createState() => _ConversationViewportState();
+}
+
+class _ConversationViewportState extends State<ConversationViewport> {
+  final ScrollController _scrollController = ScrollController();
+  final ListController _listController = ListController();
+  bool _nearBottom = false;
+  double _previousKeyboardInset = 0;
+  int _scrollGeneration = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_updateNearBottom);
+    _attachController(widget.controller);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      switch (widget.behavior.initialPosition) {
+        case InitialConversationPosition.bottom:
+          unawaited(_scrollToBottom(false));
+        case InitialConversationPosition.top:
+          if (_scrollController.hasClients) {
+            _scrollController.jumpTo(0);
+          }
+        case InitialConversationPosition.none:
+          break;
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant ConversationViewport oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.detach();
+      _attachController(widget.controller);
+    }
+
+    final itemsChanged = !_sameItemIds(oldWidget.items, widget.items);
+    final streamingChanged =
+        oldWidget.streamingItemId != widget.streamingItemId ||
+        _streamingItemMutated(oldWidget.items, widget.items);
+    final bottomInsetChanged = oldWidget.bottomInset != widget.bottomInset;
+    final wasNearBottom = _nearBottom;
+    if (wasNearBottom &&
+        (bottomInsetChanged ||
+            (streamingChanged &&
+                widget.streamingItemId != null &&
+                widget.behavior.followStreamingWhenNearBottom) ||
+            (itemsChanged &&
+                widget.streamingItemId != null &&
+                widget.behavior.followStreamingWhenNearBottom))) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _nearBottom) unawaited(_scrollToBottom(false));
+      });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    if (inset > _previousKeyboardInset &&
+        _nearBottom &&
+        widget.behavior.keepBottomOnKeyboardOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _nearBottom) unawaited(_scrollToBottom(false));
+      });
+    }
+    _previousKeyboardInset = inset;
+  }
+
+  void _attachController(ConversationController controller) {
+    controller.attach(
+      scrollToBottom: _scrollToBottom,
+      scrollToItem: _scrollToItem,
+      cancelScroll: _cancelScroll,
+    );
+    controller.setNearBottom(_nearBottom);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.detach();
+    _scrollController
+      ..removeListener(_updateNearBottom)
+      ..dispose();
+    super.dispose();
+  }
+
+  bool _sameItemIds(
+    List<ConversationItem> before,
+    List<ConversationItem> after,
+  ) {
+    if (before.length != after.length) return false;
+    for (var index = 0; index < before.length; index++) {
+      if (before[index].id != after[index].id) return false;
+    }
+    return true;
+  }
+
+  bool _streamingItemMutated(
+    List<ConversationItem> before,
+    List<ConversationItem> after,
+  ) {
+    final id = widget.streamingItemId;
+    if (id == null) return false;
+    final oldIndex = before.indexWhere((item) => item.id == id);
+    final newIndex = after.indexWhere((item) => item.id == id);
+    return oldIndex != newIndex ||
+        (oldIndex >= 0 && !identical(before[oldIndex], after[newIndex]));
+  }
+
+  Future<bool> _scrollToBottom(bool animated) async {
+    if (!mounted || !_scrollController.hasClients) return false;
+    final generation = ++_scrollGeneration;
+    if (widget.items.isEmpty) {
+      if (!animated) _scrollController.jumpTo(0);
+      return true;
+    }
+    try {
+      if (animated && !widget.behavior.reducedMotion) {
+        _listController.animateToItem(
+          index: widget.items.length,
+          scrollController: _scrollController,
+          duration: (_) => widget.behavior.scrollDuration,
+          curve: (_) => Curves.fastOutSlowIn,
+          alignment: 0,
+        );
+      } else {
+        _listController.jumpToItem(
+          index: widget.items.length,
+          scrollController: _scrollController,
+          alignment: 0,
+        );
+      }
+      return generation == _scrollGeneration;
+    } catch (_) {
+      if (!mounted || !_scrollController.hasClients) return false;
+      final target = _scrollController.position.maxScrollExtent;
+      if (animated && !widget.behavior.reducedMotion) {
+        await _scrollController.animateTo(
+          target,
+          duration: widget.behavior.scrollDuration,
+          curve: Curves.fastOutSlowIn,
+        );
+      } else {
+        _scrollController.jumpTo(target);
+      }
+      return generation == _scrollGeneration;
+    }
+  }
+
+  Future<bool> _scrollToItem(
+    ConversationItemId id,
+    bool animated,
+    double alignment,
+  ) async {
+    final index = widget.items.indexWhere((item) => item.id == id);
+    if (!mounted || !_scrollController.hasClients || index < 0) return false;
+    final generation = ++_scrollGeneration;
+    try {
+      if (animated && !widget.behavior.reducedMotion) {
+        _listController.animateToItem(
+          index: index,
+          scrollController: _scrollController,
+          duration: (_) => widget.behavior.scrollDuration,
+          curve: (_) => Curves.fastOutSlowIn,
+          alignment: alignment,
+        );
+      } else {
+        _listController.jumpToItem(
+          index: index,
+          scrollController: _scrollController,
+          alignment: alignment,
+        );
+      }
+      return generation == _scrollGeneration;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _cancelScroll() {
+    _scrollGeneration++;
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(_scrollController.offset);
+    }
+  }
+
+  void _updateNearBottom() {
+    if (!_scrollController.hasClients) return;
+    final isNear =
+        _scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent -
+            widget.behavior.nearBottomThreshold;
+    if (isNear == _nearBottom) return;
+    _nearBottom = isNear;
+    widget.controller.setNearBottom(isNear);
+    widget.onNearBottomChanged?.call(isNear);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.items.isEmpty && widget.streamingItemId == null) {
+      return widget.builders.emptyBuilder?.call(context) ??
+          const Center(child: Text('No messages yet'));
+    }
+    return CustomScrollView(
+      controller: _scrollController,
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        SliverPadding(
+          padding: widget.theme.viewportPadding,
+          sliver: SuperSliverList(
+            listController: _listController,
+            delegate: SliverChildBuilderDelegate((context, index) {
+              if (index < widget.items.length) {
+                final item = widget.items[index];
+                return KeyedSubtree(
+                  key: ValueKey<Object>('conversation-item-${item.id}'),
+                  child:
+                      widget.builders.itemBuilder?.call(context, item, index) ??
+                      _DefaultConversationItem(
+                        item: item,
+                        theme: widget.theme,
+                        builders: widget.builders,
+                        actions: widget.actions,
+                      ),
+                );
+              }
+              return SizedBox(
+                key: ValueKey<String>(
+                  'conversation-bottom-inset-${widget.bottomInset}',
+                ),
+                height: widget.bottomInset,
+              );
+            }, childCount: widget.items.length + 1),
+          ),
+        ),
+        if (widget.streamingItemId != null)
+          const SliverFillRemaining(
+            hasScrollBody: true,
+            child: SizedBox.shrink(),
+          ),
+      ],
+    );
+  }
+}
+
+class _DefaultConversationItem extends StatelessWidget {
+  final ConversationItem item;
+  final ConversationThemeData theme;
+  final ConversationBuilders builders;
+  final ConversationActionPolicy? actions;
+
+  const _DefaultConversationItem({
+    required this.item,
+    required this.theme,
+    required this.builders,
+    required this.actions,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isUser = item.role == ConversationRole.user;
+    final textStyle = isUser
+        ? theme.userTextStyle ?? Theme.of(context).textTheme.bodyMedium
+        : theme.assistantTextStyle ?? Theme.of(context).textTheme.bodyMedium;
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var index = 0; index < item.blocks.length; index++) ...[
+          if (index > 0) SizedBox(height: theme.blockSpacing),
+          _buildBlock(context, item.blocks[index], index, textStyle),
+        ],
+        if (actions != null && actions!.visible(item).isNotEmpty)
+          Wrap(
+            children: [
+              for (final action in actions!.visible(item))
+                IconButton(
+                  key: Key('conversation-action-${item.id}-${action.name}'),
+                  tooltip: action.name,
+                  onPressed: actions!.enabled(item, action)
+                      ? () => actions!.onIntent?.call(
+                          ConversationActionIntent(
+                            kind: action,
+                            itemId: item.id,
+                          ),
+                        )
+                      : null,
+                  icon: Icon(_iconFor(action)),
+                ),
+            ],
+          ),
+      ],
+    );
+    final decoration = isUser
+        ? theme.userBubbleDecoration ??
+              BoxDecoration(
+                color: Theme.of(context).colorScheme.primaryContainer,
+                borderRadius: BorderRadius.circular(16),
+              )
+        : theme.assistantBubbleDecoration ??
+              BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(16),
+              );
+    return Padding(
+      padding: theme.itemPadding,
+      child: Align(
+        alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: theme.maxBubbleWidth),
+          child: DecoratedBox(
+            decoration: decoration,
+            child: Padding(padding: theme.bubblePadding, child: content),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBlock(
+    BuildContext context,
+    ConversationBlock block,
+    int index,
+    TextStyle? textStyle,
+  ) {
+    final data = ConversationBlockContext(
+      item: item,
+      block: block,
+      blockIndex: index,
+    );
+    final exactBuilder = builders.blockBuilders[block.runtimeType];
+    if (exactBuilder != null) return exactBuilder(context, data);
+    if (block case CustomBlock(:final type)) {
+      final customBuilder = builders.customBlockBuilders[type];
+      if (customBuilder != null) return customBuilder(context, data);
+    }
+    return switch (block) {
+      TextBlock(:final text) => TextBlockView(text: text, style: textStyle),
+      MarkdownBlock(:final source) => MarkdownBlockView(source: source),
+      StatusBlock() => StatusBlockView(block: block),
+      CardBlock() => ConversationCard(
+        body: Text('Card content requires a card builder.', style: textStyle),
+      ),
+      CustomBlock() => Text(
+        'Unsupported conversation content',
+        style: textStyle,
+      ),
+    };
+  }
+
+  IconData _iconFor(ConversationActionKind kind) => switch (kind) {
+    ConversationActionKind.copy => Icons.copy,
+    ConversationActionKind.edit => Icons.edit,
+    ConversationActionKind.retry ||
+    ConversationActionKind.regenerate => Icons.refresh,
+    ConversationActionKind.cancel => Icons.stop,
+    ConversationActionKind.accept => Icons.check,
+    ConversationActionKind.reject => Icons.close,
+    ConversationActionKind.custom => Icons.more_horiz,
+  };
+}

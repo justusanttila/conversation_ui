@@ -1,0 +1,101 @@
+import 'package:flutter/material.dart';
+
+import '../composer/conversation_composer.dart';
+import '../configuration/conversation_action_policy.dart';
+import '../configuration/conversation_behavior.dart';
+import '../configuration/conversation_builders.dart';
+import '../controller/conversation_controller.dart';
+import '../model/conversation_item.dart';
+import '../theme/conversation_theme.dart';
+import '../viewport/conversation_viewport.dart';
+
+class ChatComposerConfig {
+  final TextEditingController textController;
+  final FocusNode focusNode;
+  final ComposerMode mode;
+  final String hintText;
+  final String? status;
+  final ValueChanged<String>? onSubmit;
+  final VoidCallback? onCancel;
+  final Widget? leading;
+  final Widget? trailing;
+  final Widget? above;
+
+  const ChatComposerConfig({
+    required this.textController,
+    required this.focusNode,
+    this.mode = ComposerMode.compose,
+    this.hintText = 'Write a message…',
+    this.status,
+    this.onSubmit,
+    this.onCancel,
+    this.leading,
+    this.trailing,
+    this.above,
+  });
+}
+
+/// The default complete chat surface. Consumers only adapt their data and
+/// callbacks; scrolling and composition remain shared mechanics.
+class ChatConversationView extends StatelessWidget {
+  final List<ConversationItem> items;
+  final ConversationController controller;
+  final ChatComposerConfig? composer;
+  final ConversationItemId? streamingItemId;
+  final ConversationBehavior behavior;
+  final ConversationBuilders builders;
+  final ConversationActionPolicy? actions;
+  final ConversationThemeData theme;
+  final ValueChanged<bool>? onNearBottomChanged;
+
+  const ChatConversationView({
+    super.key,
+    required this.items,
+    required this.controller,
+    this.composer,
+    this.streamingItemId,
+    this.behavior = const ConversationBehavior.chat(),
+    this.builders = const ConversationBuilders(),
+    this.actions,
+    this.theme = const ConversationThemeData(),
+    this.onNearBottomChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final composer = this.composer;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return Column(
+          children: [
+            Expanded(
+              child: ConversationViewport(
+                items: items,
+                controller: controller,
+                streamingItemId: streamingItemId,
+                behavior: behavior,
+                builders: builders,
+                actions: actions,
+                theme: theme,
+                onNearBottomChanged: onNearBottomChanged,
+              ),
+            ),
+            if (composer != null)
+              ConversationComposer(
+                controller: composer.textController,
+                focusNode: composer.focusNode,
+                mode: composer.mode,
+                hintText: composer.hintText,
+                status: composer.status,
+                onSubmit: composer.onSubmit,
+                onCancel: composer.onCancel,
+                leading: composer.leading,
+                trailing: composer.trailing,
+                above: composer.above,
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
