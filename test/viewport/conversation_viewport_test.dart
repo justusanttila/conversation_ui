@@ -157,6 +157,50 @@ void main() {
     expect(scrollable.position.pixels, 0);
   });
 
+  testWidgets(
+    'retiring a keyed viewport preserves the replacement controller attachment',
+    (tester) async {
+      final controller = ConversationController();
+
+      Widget buildViewports({required bool includeRetired}) => MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 180,
+            child: Stack(
+              children: [
+                if (includeRetired)
+                  ConversationViewport(
+                    key: const ValueKey('retired-story'),
+                    items: items(30),
+                    controller: controller,
+                    behavior: const ConversationBehavior(
+                      initialPosition: InitialConversationPosition.none,
+                    ),
+                  ),
+                ConversationViewport(
+                  key: const ValueKey('active-story'),
+                  items: items(30),
+                  controller: controller,
+                  behavior: const ConversationBehavior(
+                    initialPosition: InitialConversationPosition.none,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(buildViewports(includeRetired: true));
+      await tester.pumpWidget(buildViewports(includeRetired: false));
+      await tester.pump();
+
+      expect(controller.isAttached, isTrue);
+      expect(await controller.scrollToTop(), isTrue);
+      expect(await controller.scrollToBottom(animated: false), isTrue);
+    },
+  );
+
   testWidgets('publishes the initial away-from-bottom state', (tester) async {
     final nearBottomStates = <bool>[];
     await tester.pumpWidget(
