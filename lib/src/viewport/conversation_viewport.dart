@@ -56,6 +56,7 @@ class ConversationViewport extends StatefulWidget {
 class _ConversationViewportState extends State<ConversationViewport> {
   final ScrollController _scrollController = ScrollController();
   final ListController _listController = ListController();
+  final Object _controllerAttachment = Object();
   bool _nearBottom = false;
   bool _hasPublishedNearBottom = false;
   double _previousKeyboardInset = 0;
@@ -86,7 +87,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
   void didUpdateWidget(covariant ConversationViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.detach();
+      oldWidget.controller.detach(owner: _controllerAttachment);
       _attachController(widget.controller);
     }
 
@@ -131,13 +132,14 @@ class _ConversationViewportState extends State<ConversationViewport> {
       scrollToItem: _scrollToItem,
       cancelScroll: _cancelScroll,
       isNearBottom: _isNearBottom,
+      owner: _controllerAttachment,
     );
     controller.setNearBottom(_nearBottom);
   }
 
   @override
   void dispose() {
-    widget.controller.detach();
+    widget.controller.detach(owner: _controllerAttachment);
     _scrollController
       ..removeListener(_updateNearBottom)
       ..dispose();

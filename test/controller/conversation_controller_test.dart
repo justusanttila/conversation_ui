@@ -30,4 +30,29 @@ void main() {
     expect(controller.isNearBottom(threshold: 12), isTrue);
     expect(controller.isNearBottom(threshold: 13), isFalse);
   });
+
+  test('a retired viewport cannot detach a newer attachment', () async {
+    final controller = ConversationController();
+    final retiredViewport = Object();
+    final activeViewport = Object();
+    controller.attach(
+      scrollToBottom: (_) async => false,
+      scrollToTop: (_) async => false,
+      scrollToItem: (_, _, _) async => false,
+      cancelScroll: () {},
+      owner: retiredViewport,
+    );
+    controller.attach(
+      scrollToBottom: (_) async => true,
+      scrollToTop: (_) async => true,
+      scrollToItem: (_, _, _) async => true,
+      cancelScroll: () {},
+      owner: activeViewport,
+    );
+
+    controller.detach(owner: retiredViewport);
+
+    expect(controller.isAttached, isTrue);
+    expect(await controller.scrollToBottom(), isTrue);
+  });
 }

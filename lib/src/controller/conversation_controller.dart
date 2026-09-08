@@ -20,6 +20,7 @@ class ConversationController extends ChangeNotifier {
   ConversationScrollToItem? _scrollToItem;
   ConversationCancelScroll? _cancelScroll;
   ConversationNearBottom? _isNearBottom;
+  Object? _attachmentOwner;
   bool _nearBottom = false;
 
   bool get isAttached => _scrollToBottom != null;
@@ -51,20 +52,27 @@ class ConversationController extends ChangeNotifier {
     required ConversationScrollToItem scrollToItem,
     required ConversationCancelScroll cancelScroll,
     ConversationNearBottom? isNearBottom,
+    Object? owner,
   }) {
     _scrollToBottom = scrollToBottom;
     _scrollToTop = scrollToTop;
     _scrollToItem = scrollToItem;
     _cancelScroll = cancelScroll;
     _isNearBottom = isNearBottom;
+    _attachmentOwner = owner;
   }
 
-  void detach() {
+  /// Detaches only when [owner] still owns the current viewport attachment.
+  /// This prevents a retiring widget from clearing a replacement widget's
+  /// callbacks when both briefly share this controller during keyed rebuilds.
+  void detach({Object? owner}) {
+    if (owner != null && !identical(owner, _attachmentOwner)) return;
     _scrollToBottom = null;
     _scrollToTop = null;
     _scrollToItem = null;
     _cancelScroll = null;
     _isNearBottom = null;
+    _attachmentOwner = null;
     _setNearBottom(false);
   }
 
