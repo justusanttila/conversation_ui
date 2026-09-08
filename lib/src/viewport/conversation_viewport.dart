@@ -20,6 +20,7 @@ class ConversationViewport extends StatefulWidget {
   final List<ConversationItem> items;
   final ConversationController controller;
   final ConversationItemId? streamingItemId;
+  final bool isLoading;
   final double bottomInset;
   final ConversationBehavior behavior;
   final ConversationBuilders builders;
@@ -32,6 +33,7 @@ class ConversationViewport extends StatefulWidget {
     required this.items,
     required this.controller,
     this.streamingItemId,
+    this.isLoading = false,
     this.bottomInset = 0,
     this.behavior = const ConversationBehavior.chat(),
     this.builders = const ConversationBuilders(),
@@ -59,6 +61,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
   final Object _controllerAttachment = Object();
   bool _nearBottom = false;
   bool _hasPublishedNearBottom = false;
+  bool _hasAppliedInitialPosition = false;
   double _previousKeyboardInset = 0;
   int _scrollGeneration = 0;
 
@@ -68,18 +71,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
     _scrollController.addListener(_updateNearBottom);
     _attachController(widget.controller);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      switch (widget.behavior.initialPosition) {
-        case InitialConversationPosition.bottom:
-          unawaited(_scrollToBottom(false));
-        case InitialConversationPosition.top:
-          if (_scrollController.hasClients) {
-            _scrollController.jumpTo(0);
-          }
-        case InitialConversationPosition.none:
-          break;
-      }
-      _updateNearBottom();
+      unawaited(_applyInitialPosition());
     });
   }
 
@@ -97,6 +89,13 @@ class _ConversationViewportState extends State<ConversationViewport> {
         _streamingItemMutated(oldWidget.items, widget.items);
     final bottomInsetChanged = oldWidget.bottomInset != widget.bottomInset;
     final wasNearBottom = _nearBottom;
+    if (!_hasAppliedInitialPosition &&
+        widget.items.isNotEmpty &&
+        (oldWidget.items.isEmpty || oldWidget.isLoading)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_applyInitialPosition());
+      });
+    }
     if (wasNearBottom &&
         (bottomInsetChanged ||
             (streamingChanged &&
@@ -109,6 +108,25 @@ class _ConversationViewportState extends State<ConversationViewport> {
         if (mounted && _nearBottom) unawaited(_scrollToBottom(false));
       });
     }
+  }
+
+  Future<void> _applyInitialPosition() async {
+    if (!mounted ||
+        _hasAppliedInitialPosition ||
+        !_scrollController.hasClients) {
+      return;
+    }
+
+    switch (widget.behavior.initialPosition) {
+      case InitialConversationPosition.bottom:
+        await _scrollToBottom(false);
+      case InitialConversationPosition.top:
+        _scrollController.jumpTo(0);
+      case InitialConversationPosition.none:
+        break;
+    }
+    _hasAppliedInitialPosition = true;
+    _updateNearBottom();
   }
 
   @override
@@ -280,6 +298,10 @@ class _ConversationViewportState extends State<ConversationViewport> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.isLoading) {
+      return widget.builders.loadingBuilder?.call(context) ??
+          const Center(child: CircularProgressIndicator());
+    }
     if (widget.items.isEmpty && widget.streamingItemId == null) {
       return widget.builders.emptyBuilder?.call(context) ??
           const Center(child: Text('No messages yet'));
@@ -292,38 +314,51 @@ class _ConversationViewportState extends State<ConversationViewport> {
           padding: widget.theme.viewportPadding,
           sliver: SuperSliverList(
             listController: _listController,
-            delegate: SliverChildBuilderDelegate((context, index) {
-              if (index < widget.items.length) {
-                final item = widget.items[index];
-                return KeyedSubtree(
-                  key: ValueKey<Object>('conversation-item-${item.id}'),
-                  child:
-                      widget.builders.itemBuilder?.call(context, item, index) ??
-                      _DefaultConversationItem(
-                        item: item,
-                        theme: widget.theme,
-                        builders: widget.builders,
-                        actions: widget.actions,
-                      ),
+            delegate: SliverChildBuilderDelegate(
+              (context, index) {
+                if (index < widget.items.length) {
+                  final item = widget.items[index];
+                  return KeyedSubtree(
+                    key: _ConversationItemKey(item.id),
+                    child:
+                        widget.builders.itemBuilder?.call(
+                          context,
+                          item,
+                          index,
+                        ) ??
+                        _DefaultConversationItem(
+                          item: item,
+                          theme: widget.theme,
+                          builders: widget.builders,
+                          actions: widget.actions,
+                        ),
+                  );
+                }
+                return SizedBox(
+                  key: ValueKey<String>(
+                    'conversation-bottom-inset-${widget.bottomInset}',
+                  ),
+                  height: widget.bottomInset,
                 );
-              }
-              return SizedBox(
-                key: ValueKey<String>(
-                  'conversation-bottom-inset-${widget.bottomInset}',
-                ),
-                height: widget.bottomInset,
-              );
-            }, childCount: widget.items.length + 1),
+              },
+              childCount: widget.items.length + 1,
+              findChildIndexCallback: _findChildIndex,
+            ),
           ),
         ),
-        if (widget.streamingItemId != null)
-          const SliverFillRemaining(
-            hasScrollBody: true,
-            child: SizedBox.shrink(),
-          ),
       ],
     );
   }
+
+  int? _findChildIndex(Key key) {
+    if (key is! _ConversationItemKey) return null;
+    final index = widget.items.indexWhere((item) => item.id == key.value);
+    return index == -1 ? null : index;
+  }
+}
+
+class _ConversationItemKey extends ValueKey<ConversationItemId> {
+  const _ConversationItemKey(super.value);
 }
 
 class _DefaultConversationItem extends StatelessWidget {

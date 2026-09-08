@@ -14,6 +14,7 @@ class IdeationConversationView extends StatelessWidget {
   final ConversationController controller;
   final ChatComposerConfig? composer;
   final ConversationItemId? streamingItemId;
+  final bool isLoading;
   final ConversationBuilders builders;
   final ConversationActionPolicy? actions;
   final ConversationThemeData theme;
@@ -26,6 +27,7 @@ class IdeationConversationView extends StatelessWidget {
     required this.controller,
     this.composer,
     this.streamingItemId,
+    this.isLoading = false,
     this.builders = const ConversationBuilders(),
     this.actions,
     this.theme = const ConversationThemeData(),
@@ -40,6 +42,7 @@ class IdeationConversationView extends StatelessWidget {
       items: items,
       controller: controller,
       streamingItemId: streamingItemId,
+      isLoading: isLoading,
       behavior: const ConversationBehavior.ideation(),
       builders: builders,
       actions: actions,

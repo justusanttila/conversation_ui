@@ -157,6 +157,122 @@ void main() {
     expect(scrollable.position.pixels, 0);
   });
 
+  testWidgets('streaming bottom scroll stops at the last conversation row', (
+    tester,
+  ) async {
+    final controller = ConversationController();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 180,
+            child: ConversationViewport(
+              items: items(30),
+              controller: controller,
+              streamingItemId: 'item-29',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final scrollable = tester
+        .stateList<ScrollableState>(find.byType(Scrollable))
+        .singleWhere((candidate) => candidate.position.maxScrollExtent > 0);
+    expect(await controller.scrollToBottom(animated: false), isTrue);
+    await tester.pump();
+    expect(scrollable.position.pixels, scrollable.position.maxScrollExtent);
+  });
+
+  testWidgets('loaded items honor the default initial bottom position', (
+    tester,
+  ) async {
+    final controller = ConversationController();
+    Widget build(List<ConversationItem> rows) => MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          height: 180,
+          child: ConversationViewport(items: rows, controller: controller),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(build(const []));
+    await tester.pumpWidget(build(items(30)));
+    await tester.pumpAndSettle();
+
+    final scrollable = tester
+        .stateList<ScrollableState>(find.byType(Scrollable))
+        .singleWhere((candidate) => candidate.position.maxScrollExtent > 0);
+    expect(scrollable.position.pixels, scrollable.position.maxScrollExtent);
+  });
+
+  testWidgets('stable row keys preserve state and distinguish ID types', (
+    tester,
+  ) async {
+    _StatefulRow.nextToken = 0;
+    final controller = ConversationController();
+    final initial = [
+      ConversationItem(
+        id: 1,
+        role: ConversationRole.user,
+        blocks: const [TextBlock('one')],
+      ),
+      ConversationItem(
+        id: '1',
+        role: ConversationRole.assistant,
+        blocks: const [TextBlock('string one')],
+      ),
+    ];
+
+    Widget build(List<ConversationItem> rows) => MaterialApp(
+      home: Scaffold(
+        body: ConversationViewport(
+          items: rows,
+          controller: controller,
+          behavior: const ConversationBehavior(
+            initialPosition: InitialConversationPosition.none,
+          ),
+          builders: ConversationBuilders(
+            itemBuilder: (_, item, _) => _StatefulRow(id: item.id),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(build(initial));
+    expect(find.text('1:0'), findsOneWidget);
+    expect(find.text('1:1'), findsOneWidget);
+
+    await tester.pumpWidget(build([initial[1], initial[0]]));
+    expect(find.text('1:0'), findsOneWidget);
+    expect(find.text('1:1'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('loading builder is shown while the viewport is loading', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConversationViewport(
+            items: const [],
+            controller: ConversationController(),
+            isLoading: true,
+            builders: ConversationBuilders(
+              loadingBuilder: (_) => const Text('Loading conversation'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Loading conversation'), findsOneWidget);
+    expect(find.text('No messages yet'), findsNothing);
+  });
+
   testWidgets(
     'retiring a keyed viewport preserves the replacement controller attachment',
     (tester) async {
@@ -224,4 +340,22 @@ void main() {
 
     expect(nearBottomStates, contains(false));
   });
+}
+
+class _StatefulRow extends StatefulWidget {
+  static int nextToken = 0;
+
+  final Object id;
+
+  const _StatefulRow({required this.id});
+
+  @override
+  State<_StatefulRow> createState() => _StatefulRowState();
+}
+
+class _StatefulRowState extends State<_StatefulRow> {
+  late final int token = _StatefulRow.nextToken++;
+
+  @override
+  Widget build(BuildContext context) => Text('${widget.id}:$token');
 }

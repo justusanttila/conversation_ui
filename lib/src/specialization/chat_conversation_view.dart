@@ -42,6 +42,7 @@ class ChatConversationView extends StatelessWidget {
   final ConversationController controller;
   final ChatComposerConfig? composer;
   final ConversationItemId? streamingItemId;
+  final bool isLoading;
   final ConversationBehavior behavior;
   final ConversationBuilders builders;
   final ConversationActionPolicy? actions;
@@ -54,6 +55,7 @@ class ChatConversationView extends StatelessWidget {
     required this.controller,
     this.composer,
     this.streamingItemId,
+    this.isLoading = false,
     this.behavior = const ConversationBehavior.chat(),
     this.builders = const ConversationBuilders(),
     this.actions,
@@ -73,6 +75,7 @@ class ChatConversationView extends StatelessWidget {
                 items: items,
                 controller: controller,
                 streamingItemId: streamingItemId,
+                isLoading: isLoading,
                 behavior: behavior,
                 builders: builders,
                 actions: actions,
