@@ -62,6 +62,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
   bool _nearBottom = false;
   bool _hasPublishedNearBottom = false;
   bool _hasAppliedInitialPosition = false;
+  bool _hasScheduledNearBottomUpdate = false;
   double _previousKeyboardInset = 0;
   int _scrollGeneration = 0;
 
@@ -108,6 +109,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
         if (mounted && _nearBottom) unawaited(_scrollToBottom(false));
       });
     }
+    _scheduleNearBottomUpdate();
   }
 
   Future<void> _applyInitialPosition() async {
@@ -287,6 +289,15 @@ class _ConversationViewportState extends State<ConversationViewport> {
     _hasPublishedNearBottom = true;
     widget.controller.setNearBottom(isNear);
     widget.onNearBottomChanged?.call(isNear);
+  }
+
+  void _scheduleNearBottomUpdate() {
+    if (_hasScheduledNearBottomUpdate) return;
+    _hasScheduledNearBottomUpdate = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _hasScheduledNearBottomUpdate = false;
+      if (mounted) _updateNearBottom();
+    });
   }
 
   bool _isNearBottom(double? threshold) {

@@ -340,6 +340,38 @@ void main() {
 
     expect(nearBottomStates, contains(false));
   });
+
+  testWidgets('publishes away-from-bottom after a non-streaming append', (
+    tester,
+  ) async {
+    final controller = ConversationController();
+    final nearBottomStates = <bool>[];
+    Widget build(List<ConversationItem> rows) => MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          height: 180,
+          child: ConversationViewport(
+            items: rows,
+            controller: controller,
+            behavior: const ConversationBehavior(
+              initialPosition: InitialConversationPosition.none,
+            ),
+            onNearBottomChanged: nearBottomStates.add,
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(build(items(2)));
+    await tester.pumpAndSettle();
+    expect(controller.nearBottom, isTrue);
+
+    await tester.pumpWidget(build(items(30)));
+    await tester.pumpAndSettle();
+
+    expect(controller.nearBottom, isFalse);
+    expect(nearBottomStates.last, isFalse);
+  });
 }
 
 class _StatefulRow extends StatefulWidget {
