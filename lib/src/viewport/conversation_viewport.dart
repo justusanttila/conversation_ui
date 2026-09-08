@@ -127,6 +127,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
       scrollToBottom: _scrollToBottom,
       scrollToItem: _scrollToItem,
       cancelScroll: _cancelScroll,
+      isNearBottom: _isNearBottom,
     );
     controller.setNearBottom(_nearBottom);
   }
@@ -242,14 +243,18 @@ class _ConversationViewportState extends State<ConversationViewport> {
 
   void _updateNearBottom() {
     if (!_scrollController.hasClients) return;
-    final isNear =
-        _scrollController.position.pixels >=
-        _scrollController.position.maxScrollExtent -
-            widget.behavior.nearBottomThreshold;
+    final isNear = _isNearBottom(widget.behavior.nearBottomThreshold);
     if (isNear == _nearBottom) return;
     _nearBottom = isNear;
     widget.controller.setNearBottom(isNear);
     widget.onNearBottomChanged?.call(isNear);
+  }
+
+  bool _isNearBottom(double? threshold) {
+    if (!_scrollController.hasClients) return false;
+    return _scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent -
+            (threshold ?? widget.behavior.nearBottomThreshold);
   }
 
   @override

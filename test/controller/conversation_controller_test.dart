@@ -18,10 +18,13 @@ void main() {
       scrollToBottom: (_) async => ++calls > 0,
       scrollToItem: (_, _, _) async => true,
       cancelScroll: () {},
+      isNearBottom: (threshold) => threshold == 12,
     );
 
     expect(await controller.scrollToBottom(), isTrue);
     expect(await controller.scrollToBottom(), isTrue);
     expect(calls, 2);
+    expect(controller.isNearBottom(threshold: 12), isTrue);
+    expect(controller.isNearBottom(threshold: 13), isFalse);
   });
 }

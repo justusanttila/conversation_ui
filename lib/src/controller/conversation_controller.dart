@@ -10,12 +10,14 @@ typedef ConversationScrollToItem =
       double alignment,
     );
 typedef ConversationCancelScroll = void Function();
+typedef ConversationNearBottom = bool Function(double? threshold);
 
 /// A hook-free, implementation-private seam for controlling a viewport.
 class ConversationController extends ChangeNotifier {
   ConversationScrollToBottom? _scrollToBottom;
   ConversationScrollToItem? _scrollToItem;
   ConversationCancelScroll? _cancelScroll;
+  ConversationNearBottom? _isNearBottom;
   bool _nearBottom = false;
 
   bool get isAttached => _scrollToBottom != null;
@@ -33,7 +35,8 @@ class ConversationController extends ChangeNotifier {
 
   Future<bool> ensureStreamingItemVisible() => scrollToBottom();
 
-  bool isNearBottom({double? threshold}) => _nearBottom;
+  bool isNearBottom({double? threshold}) =>
+      _isNearBottom?.call(threshold) ?? _nearBottom;
 
   void cancelActiveScroll() => _cancelScroll?.call();
 
@@ -41,16 +44,19 @@ class ConversationController extends ChangeNotifier {
     required ConversationScrollToBottom scrollToBottom,
     required ConversationScrollToItem scrollToItem,
     required ConversationCancelScroll cancelScroll,
+    ConversationNearBottom? isNearBottom,
   }) {
     _scrollToBottom = scrollToBottom;
     _scrollToItem = scrollToItem;
     _cancelScroll = cancelScroll;
+    _isNearBottom = isNearBottom;
   }
 
   void detach() {
     _scrollToBottom = null;
     _scrollToItem = null;
     _cancelScroll = null;
+    _isNearBottom = null;
     _setNearBottom(false);
   }
 
