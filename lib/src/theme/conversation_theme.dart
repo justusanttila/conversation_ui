@@ -11,6 +11,15 @@ class ConversationThemeData {
   final TextStyle? userTextStyle;
   final TextStyle? assistantTextStyle;
 
+  /// Duration used when a streamed conversation row first becomes visible.
+  final Duration streamingFadeDuration;
+
+  /// Duration used while several streamed rows are waiting to be presented.
+  final Duration bufferedStreamingFadeDuration;
+
+  /// Number of newly inserted rows that switches to the buffered duration.
+  final int bufferedStreamingItemThreshold;
+
   const ConversationThemeData({
     this.viewportPadding = const EdgeInsets.symmetric(
       horizontal: 16,
@@ -24,7 +33,10 @@ class ConversationThemeData {
     this.assistantBubbleDecoration,
     this.userTextStyle,
     this.assistantTextStyle,
-  });
+    this.streamingFadeDuration = const Duration(milliseconds: 220),
+    this.bufferedStreamingFadeDuration = const Duration(milliseconds: 70),
+    this.bufferedStreamingItemThreshold = 3,
+  }) : assert(bufferedStreamingItemThreshold > 0);
 
   ConversationThemeData copyWith({
     EdgeInsetsGeometry? viewportPadding,
@@ -36,6 +48,9 @@ class ConversationThemeData {
     Decoration? assistantBubbleDecoration,
     TextStyle? userTextStyle,
     TextStyle? assistantTextStyle,
+    Duration? streamingFadeDuration,
+    Duration? bufferedStreamingFadeDuration,
+    int? bufferedStreamingItemThreshold,
   }) {
     return ConversationThemeData(
       viewportPadding: viewportPadding ?? this.viewportPadding,
@@ -48,6 +63,12 @@ class ConversationThemeData {
           assistantBubbleDecoration ?? this.assistantBubbleDecoration,
       userTextStyle: userTextStyle ?? this.userTextStyle,
       assistantTextStyle: assistantTextStyle ?? this.assistantTextStyle,
+      streamingFadeDuration:
+          streamingFadeDuration ?? this.streamingFadeDuration,
+      bufferedStreamingFadeDuration:
+          bufferedStreamingFadeDuration ?? this.bufferedStreamingFadeDuration,
+      bufferedStreamingItemThreshold:
+          bufferedStreamingItemThreshold ?? this.bufferedStreamingItemThreshold,
     );
   }
 }

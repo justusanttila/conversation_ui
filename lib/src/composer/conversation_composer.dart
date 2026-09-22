@@ -116,7 +116,10 @@ class _ConversationComposerState extends State<ConversationComposer> {
                     enabled: enabled,
                     readOnly: isBusy,
                     minLines: 1,
-                    maxLines: 6,
+                    // Keep the composer compact while allowing longer
+                    // prompts to remain editable in the field's own scroll
+                    // viewport after ten visible rows.
+                    maxLines: 10,
                     textCapitalization: TextCapitalization.sentences,
                     textInputAction: TextInputAction.newline,
                     decoration: InputDecoration(

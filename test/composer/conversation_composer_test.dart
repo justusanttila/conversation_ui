@@ -82,5 +82,13 @@ void main() {
     await tester.tap(find.byKey(const Key('conversation-composer-cancel')));
     expect(cancelled, isTrue);
     expect(find.text('Writing…'), findsOneWidget);
+    expect(
+      tester
+          .widget<TextField>(
+            find.byKey(const Key('conversation-composer-field')),
+          )
+          .maxLines,
+      10,
+    );
   });
 }
