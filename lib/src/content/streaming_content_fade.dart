@@ -560,7 +560,12 @@ class _StreamingMarkdownDocumentState extends State<StreamingMarkdownDocument> {
   }
 
   double _blockGap(_ParsedBlock? previous, _ParsedBlock current) {
-    final defaultGap = widget.styleSheet?.blockSpacing ?? 8.0;
+    // Match MarkdownBody exactly: it inserts a constant SizedBox of
+    // styleSheet.blockSpacing between blocks, and MarkdownStyleSheet has no
+    // default for that field — a custom sheet that omits it yields a null
+    // height, i.e. no gap. Defaulting to 8 here previously introduced a gap
+    // that the static render did not have.
+    final defaultGap = widget.styleSheet?.blockSpacing ?? 0.0;
     if (previous == null) return 0;
     final previousTag = _rootTag(previous);
     final currentTag = _rootTag(current);
