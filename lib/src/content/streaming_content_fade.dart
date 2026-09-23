@@ -1,160 +1,703 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:markdown/markdown.dart' as markdown;
 
-/// Displays streamed content with an independent fade per received block.
+/// The source range and current alpha of one received streaming delta.
+@immutable
+class StreamingTextRange {
+  const StreamingTextRange({
+    required this.start,
+    required this.end,
+    required this.opacity,
+  });
+
+  final int start;
+  final int end;
+  final double opacity;
+}
+
+/// Builds a single [TextSpan] tree for a streaming document.
 ///
-/// The widget receives content as a growing string. Rather than treating every
-/// append as a separate block (which fragments a sentence across paragraphs
-/// and produces odd line breaks), consecutive appends are merged into the
-/// current block until a newline is reached. Each *block* then gets its own
-/// fade animation, so a paragraph flows as one continuous piece of text that
-/// fades in, and a new paragraph starts its own fade.
+/// Ranges are in source order. Implementations should use [TextSpan]s only:
+/// WidgetSpan makes a chunk indivisible and changes normal line wrapping.
+typedef StreamingTextSpanBuilder =
+    TextSpan Function(
+      BuildContext context,
+      String source,
+      List<StreamingTextRange> ranges,
+    );
+
+/// Builds a cached streaming document from the current source and its ranges.
+typedef StreamingContentWidgetBuilder =
+    Widget Function(
+      BuildContext context,
+      String source,
+      List<StreamingTextRange> ranges,
+    );
+
+/// Reveals appended text ranges with one shared animation clock.
 ///
-/// While [isStreaming] is true the blocks are rendered through [builder] (so
-/// markdown formatting matches the final output) with their individual
-/// opacities. Once streaming completes, [builder] renders the full content in
-/// a single pass.
+/// [builder] remains the authoritative static renderer. Supply [spanBuilder]
+/// for a streaming renderer that maps source ranges to visible text. This
+/// separates markdown parsing from animation frames and keeps an app's final
+/// markdown renderer unchanged.
 class StreamingContentFade extends StatefulWidget {
-  final String content;
-  final bool isStreaming;
-  final Widget Function(BuildContext context, String content) builder;
-
-  /// How long a single block takes to fade in.
-  final Duration fadeDuration;
-
-  /// Smoothing curve applied to every block's fade.
-  final Curve curve;
-
   const StreamingContentFade({
     super.key,
     required this.content,
     required this.isStreaming,
     required this.builder,
+    this.spanBuilder,
+    this.streamingBuilder,
     this.fadeDuration = const Duration(milliseconds: 200),
-    this.curve = Curves.easeInOut,
+    this.curve = Curves.easeOut,
   }) : assert(fadeDuration > Duration.zero);
+
+  final String content;
+  final bool isStreaming;
+  final Widget Function(BuildContext context, String content) builder;
+  final StreamingTextSpanBuilder? spanBuilder;
+  final StreamingContentWidgetBuilder? streamingBuilder;
+  final Duration fadeDuration;
+  final Curve curve;
 
   @override
   State<StreamingContentFade> createState() => _StreamingContentFadeState();
 }
 
 class _StreamingContentFadeState extends State<StreamingContentFade>
-    with TickerProviderStateMixin {
-  final List<_Chunk> _chunks = <_Chunk>[];
+    with SingleTickerProviderStateMixin {
+  final List<_Arrival> _arrivals = <_Arrival>[];
+  late final Ticker _ticker;
   String _content = '';
+  bool _showStreamingRenderer = false;
+  Duration _elapsed = Duration.zero;
+  Duration _tickerBase = Duration.zero;
 
   @override
   void initState() {
     super.initState();
+    _ticker = createTicker(_onTick);
     _content = widget.content;
-    if (widget.isStreaming && widget.content.isNotEmpty) {
-      _appendDelta(widget.content);
+    if (widget.isStreaming && _content.isNotEmpty) {
+      _append(_content, 0);
+      _showStreamingRenderer = _hasStreamingRenderer;
+      _startTicker();
     }
   }
 
   @override
   void didUpdateWidget(covariant StreamingContentFade oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.fadeDuration != oldWidget.fadeDuration ||
-        widget.curve != oldWidget.curve) {
-      _reset();
-    }
-    if (widget.content != oldWidget.content) {
-      if (widget.isStreaming) {
-        if (widget.content.startsWith(_content)) {
-          // Content grew: merge into the current block or start a new one.
-          _appendDelta(widget.content.substring(_content.length));
-        } else {
-          // Content was replaced (retry/edit): fade the whole thing in again.
-          _reset();
-          _appendDelta(widget.content);
+    if (widget.content != _content) {
+      if (widget.isStreaming && widget.content.startsWith(_content)) {
+        _append(widget.content.substring(_content.length), _content.length);
+        _showStreamingRenderer = _hasStreamingRenderer;
+        _startTicker();
+      } else {
+        _arrivals.clear();
+        if (widget.isStreaming && widget.content.isNotEmpty) {
+          _append(widget.content, 0);
+          _showStreamingRenderer = _hasStreamingRenderer;
+          _startTicker();
         }
       }
       _content = widget.content;
     }
+
     if (!widget.isStreaming && oldWidget.isStreaming) {
-      // Streaming finished: drop the block animations; [build] hands off to
-      // the builder for the final render.
-      _reset();
+      if (_hasActiveRanges(_elapsed)) {
+        _showStreamingRenderer = _hasStreamingRenderer;
+        _startTicker();
+      } else {
+        _showStreamingRenderer = false;
+      }
     }
   }
 
-  /// Appends a received delta, merging it into the current open block and
-  /// splitting into new blocks only at newline boundaries.
-  void _appendDelta(String delta) {
+  void _append(String delta, int start) {
     if (delta.isEmpty) return;
-    final segments = delta.split('\n');
-    for (var i = 0; i < segments.length; i++) {
-      final segment = segments[i];
-      final hasMore = i < segments.length - 1;
-
-      if (i == 0 && _chunks.isNotEmpty && !_chunks.last.closed) {
-        // Continue the current open block so a sentence never fragments.
-        _chunks.last.text += segment;
-      } else if (segment.isNotEmpty) {
-        _chunks.add(_createChunk(segment));
+    final safeStart = _graphemeStart(widget.content, start);
+    if (safeStart < start && _arrivals.isNotEmpty) {
+      final previous = _arrivals.removeLast();
+      if (previous.start < safeStart) {
+        _arrivals.add(_Arrival(previous.start, safeStart, previous.arrivedAt));
       }
+    }
+    _arrivals.add(_Arrival(safeStart, start + delta.length, _elapsed));
+  }
 
-      // A newline closes the current block; the following segment (if any)
-      // begins a fresh one.
-      if (hasMore && _chunks.isNotEmpty) {
-        _chunks.last.closed = true;
-      }
+  int _graphemeStart(String source, int offset) {
+    var start = 0;
+    for (final grapheme in source.characters) {
+      final end = start + grapheme.length;
+      if (offset <= end) return offset == end ? end : start;
+      start = end;
+    }
+    return offset;
+  }
+
+  bool get _hasStreamingRenderer =>
+      widget.streamingBuilder != null || widget.spanBuilder != null;
+
+  void _startTicker() {
+    if (!_ticker.isActive && _showStreamingRenderer) {
+      _tickerBase = _elapsed;
+      _ticker.start();
     }
   }
 
-  _Chunk _createChunk(String text) {
-    final controller = AnimationController(
-      vsync: this,
-      duration: widget.fadeDuration,
-    );
-    final opacity = CurvedAnimation(parent: controller, curve: widget.curve);
-    controller.forward(from: 0);
-    return _Chunk(text, controller, opacity);
+  void _onTick(Duration elapsed) {
+    _elapsed = _tickerBase + elapsed;
+    if (!_hasActiveRanges(_elapsed)) {
+      _ticker.stop();
+      if (!widget.isStreaming && mounted) {
+        setState(() => _showStreamingRenderer = false);
+      }
+      return;
+    }
+    if (mounted) setState(() {});
   }
 
-  void _reset() {
-    for (final chunk in _chunks) {
-      chunk.controller.dispose();
-    }
-    _chunks.clear();
-  }
+  bool _hasActiveRanges(Duration now) =>
+      _arrivals.any((arrival) => now - arrival.arrivedAt < widget.fadeDuration);
+
+  List<StreamingTextRange> _ranges(Duration now) => _arrivals
+      .map((arrival) {
+        final elapsed = now - arrival.arrivedAt;
+        final linear =
+            elapsed.inMicroseconds / widget.fadeDuration.inMicroseconds;
+        return StreamingTextRange(
+          start: arrival.start,
+          end: arrival.end,
+          opacity: widget.curve.transform(linear.clamp(0.0, 1.0)),
+        );
+      })
+      .toList(growable: false);
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.isStreaming || _chunks.isEmpty) {
+    final streamingBuilder = widget.streamingBuilder;
+    if (_showStreamingRenderer && streamingBuilder != null) {
+      return streamingBuilder(context, widget.content, _ranges(_elapsed));
+    }
+    final spanBuilder = widget.spanBuilder;
+    if (!_showStreamingRenderer || spanBuilder == null) {
       return widget.builder(context, widget.content);
     }
-
-    // Each block is rendered through the same [builder] as the final content,
-    // so streamed text matches the final markdown (headings, bold, code,
-    // lists, etc.). Blocks stack vertically; each fades in via its own
-    // composited FadeTransition.
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final chunk in _chunks)
-          FadeTransition(
-            opacity: chunk.opacity,
-            child: widget.builder(context, chunk.text),
-          ),
-      ],
+    return RichText(
+      text: spanBuilder(context, widget.content, _ranges(_elapsed)),
     );
   }
 
   @override
   void dispose() {
-    _reset();
+    _ticker.dispose();
     super.dispose();
   }
 }
 
-/// A received block of text paired with its independent fade animation.
-class _Chunk {
-  String text;
-  bool closed;
-  final AnimationController controller;
-  final Animation<double> opacity;
+class _Arrival {
+  const _Arrival(this.start, this.end, this.arrivedAt);
 
-  _Chunk(this.text, this.controller, this.opacity, {this.closed = false});
+  final int start;
+  final int end;
+  final Duration arrivedAt;
+}
+
+/// Splits plain text into alpha-adjusted [TextSpan]s for [spanBuilder].
+TextSpan streamingPlainTextSpanBuilder({
+  required String source,
+  required List<StreamingTextRange> ranges,
+  TextStyle? style,
+}) {
+  final children = <InlineSpan>[];
+  for (final range in ranges) {
+    if (range.start >= range.end || range.end > source.length) continue;
+    final baseColor = style?.color ?? const Color(0xFF000000);
+    final fadedColor = baseColor.withValues(alpha: baseColor.a * range.opacity);
+    children.add(
+      TextSpan(
+        text: source.substring(range.start, range.end),
+        style:
+            style?.copyWith(color: fadedColor) ?? TextStyle(color: fadedColor),
+      ),
+    );
+  }
+  return TextSpan(style: style, children: children);
+}
+
+/// A lightweight streaming adapter for the inline markdown styles used by
+/// [MarkdownBody]. It maps source positions to visible characters, so marker
+/// characters such as `**`, backticks, and link URLs never receive an alpha.
+/// Block layout continues to be supplied by the application's static markdown
+/// renderer once a response settles.
+TextSpan streamingMarkdownTextSpanBuilder({
+  required BuildContext context,
+  required String source,
+  required List<StreamingTextRange> ranges,
+  MarkdownStyleSheet? styleSheet,
+}) {
+  final base = styleSheet?.p ?? DefaultTextStyle.of(context).style;
+  final strong = styleSheet?.strong;
+  final emphasis = styleSheet?.em;
+  final code = styleSheet?.code;
+  final link = styleSheet?.a;
+  final output = <_VisibleGlyph>[];
+  var index = 0;
+  var bold = false;
+  var italic = false;
+  var inlineCode = false;
+
+  while (index < source.length) {
+    final linkMatch = RegExp(
+      r'^\[([^\]]*)\]\([^)]*\)',
+    ).matchAsPrefix(source, index);
+    if (linkMatch != null) {
+      final label = linkMatch.group(1)!;
+      final labelStart = index + 1;
+      for (var i = 0; i < label.length; i++) {
+        output.add(_VisibleGlyph(label[i], labelStart + i, link ?? base));
+      }
+      index += linkMatch.group(0)!.length;
+      continue;
+    }
+    if ((source.startsWith('**', index) || source.startsWith('__', index)) &&
+        source.indexOf(source.substring(index, index + 2), index + 2) != -1) {
+      bold = !bold;
+      index += 2;
+      continue;
+    }
+    if (source.codeUnitAt(index) == 0x60 &&
+        source.indexOf('`', index + 1) != -1) {
+      inlineCode = !inlineCode;
+      index++;
+      continue;
+    }
+    final marker = source[index];
+    if ((marker == '*' || marker == '_') &&
+        source.indexOf(marker, index + 1) != -1) {
+      italic = !italic;
+      index++;
+      continue;
+    }
+    // A heading marker is source syntax; omit it only at the beginning of a
+    // line, leaving ordinary # characters visible.
+    if ((index == 0 || source[index - 1] == '\n') &&
+        source.startsWith('# ', index)) {
+      index += 2;
+      continue;
+    }
+    final unit = source.codeUnitAt(index);
+    final width =
+        unit >= 0xd800 &&
+            unit <= 0xdbff &&
+            index + 1 < source.length &&
+            source.codeUnitAt(index + 1) >= 0xdc00 &&
+            source.codeUnitAt(index + 1) <= 0xdfff
+        ? 2
+        : 1;
+    var style = base;
+    if (bold) style = style.merge(strong);
+    if (italic) style = style.merge(emphasis);
+    if (inlineCode) style = style.merge(code);
+    output.add(
+      _VisibleGlyph(source.substring(index, index + width), index, style),
+    );
+    index += width;
+  }
+
+  final children = <InlineSpan>[];
+  _VisibleGlyph? previous;
+  var buffer = StringBuffer();
+  void flush() {
+    if (previous == null) return;
+    final color =
+        previous.style.color ??
+        DefaultTextStyle.of(context).style.color ??
+        Colors.black;
+    final faded = _fadeStyle(previous.style, color, previous.opacity);
+    children.add(TextSpan(text: buffer.toString(), style: faded));
+    buffer = StringBuffer();
+  }
+
+  for (final glyph in output) {
+    final opacity = _opacityAt(glyph.sourceOffset, ranges);
+    final next = glyph.copyWith(opacity: opacity);
+    if (previous != null &&
+        (previous.style != next.style || previous.opacity != next.opacity)) {
+      flush();
+    }
+    previous = next;
+    buffer.write(next.text);
+  }
+  flush();
+  return TextSpan(style: base, children: children);
+}
+
+double _opacityAt(int sourceOffset, List<StreamingTextRange> ranges) {
+  for (final range in ranges) {
+    if (sourceOffset >= range.start && sourceOffset < range.end) {
+      return range.opacity;
+    }
+  }
+  return 1;
+}
+
+class _VisibleGlyph {
+  const _VisibleGlyph(
+    this.text,
+    this.sourceOffset,
+    this.style, {
+    this.opacity = 1,
+  });
+
+  final String text;
+  final int sourceOffset;
+  final TextStyle style;
+  final double opacity;
+
+  _VisibleGlyph copyWith({double? opacity}) => _VisibleGlyph(
+    text,
+    sourceOffset,
+    style,
+    opacity: opacity ?? this.opacity,
+  );
+}
+
+/// Cached Markdown block renderer for [StreamingContentFade.streamingBuilder].
+///
+/// It keeps closed blocks on the application's established Markdown widget and
+/// only rebuilds the still-growing final text block on animation frames.
+class StreamingMarkdownDocument extends StatefulWidget {
+  const StreamingMarkdownDocument({
+    super.key,
+    required this.source,
+    required this.ranges,
+    required this.blockBuilder,
+    this.styleSheet,
+    this.extensionSet,
+    this.styleIdentity,
+    this.selectable = true,
+  });
+
+  final String source;
+  final List<StreamingTextRange> ranges;
+  final Widget Function(BuildContext context, String source) blockBuilder;
+  final MarkdownStyleSheet? styleSheet;
+  final markdown.ExtensionSet? extensionSet;
+  final Object? styleIdentity;
+  final bool selectable;
+
+  @override
+  State<StreamingMarkdownDocument> createState() =>
+      _StreamingMarkdownDocumentState();
+}
+
+class _StreamingMarkdownDocumentState extends State<StreamingMarkdownDocument> {
+  String _parsedSource = '';
+  List<_ParsedBlock> _blocks = const [];
+  final Map<_BlockKey, Widget> _settledWidgets = <_BlockKey, Widget>{};
+  final Map<_BlockKey, _ParsedBlock> _parsedBlocks =
+      <_BlockKey, _ParsedBlock>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _parse();
+  }
+
+  @override
+  void didUpdateWidget(covariant StreamingMarkdownDocument oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.styleIdentity != oldWidget.styleIdentity) {
+      _settledWidgets.clear();
+    }
+    if (widget.source != _parsedSource) _parse();
+  }
+
+  void _parse() {
+    _parsedSource = widget.source;
+    final blocks = <_ParsedBlock>[];
+    final separators = RegExp(r'\n[ \t]*\n').allMatches(widget.source).toList();
+    var start = 0;
+    for (final separator in separators) {
+      if (separator.start > start) {
+        blocks.add(_makeBlock(start, separator.start, complete: true));
+      }
+      start = separator.end;
+    }
+    if (start < widget.source.length || blocks.isEmpty) {
+      blocks.add(_makeBlock(start, widget.source.length, complete: false));
+    }
+    _blocks = blocks;
+    final validKeys = blocks
+        .map((block) => _BlockKey(block.start, block.source))
+        .toSet();
+    _settledWidgets.removeWhere((key, _) => !validKeys.contains(key));
+    _parsedBlocks.removeWhere((key, _) => !validKeys.contains(key));
+  }
+
+  _ParsedBlock _makeBlock(int start, int end, {required bool complete}) {
+    final source = widget.source.substring(start, end);
+    final key = _BlockKey(start, source);
+    final cached = _parsedBlocks[key];
+    if (cached != null && cached.complete == complete) {
+      return cached;
+    }
+    final nodes = markdown.Document(
+      extensionSet: widget.extensionSet,
+    ).parseLines(source.split('\n'));
+    final block = _ParsedBlock(source, start, end, complete, nodes);
+    _parsedBlocks[key] = block;
+    return block;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final children = <Widget>[];
+    _ParsedBlock? previousBlock;
+    for (final block in _blocks) {
+      if (children.isNotEmpty) {
+        children.add(SizedBox(height: _blockGap(previousBlock, block)));
+      }
+      if (block.complete || !_canAnimate(block)) {
+        children.add(
+          _settledWidgets.putIfAbsent(
+            _BlockKey(block.start, block.source),
+            () => widget.blockBuilder(context, block.source),
+          ),
+        );
+      } else {
+        final span = _activeSpan(context, block);
+        if (span == null) {
+          children.add(widget.blockBuilder(context, block.source));
+          continue;
+        }
+        final blockStyle = _blockTextStyle(context, block);
+        final rich = RichText(
+          text: span,
+          textScaler:
+              widget.styleSheet?.textScaler ?? MediaQuery.textScalerOf(context),
+          strutStyle: StrutStyle(
+            fontFamily: blockStyle.fontFamily,
+            fontSize: blockStyle.fontSize ?? widget.styleSheet?.p?.fontSize,
+            height: blockStyle.height ?? widget.styleSheet?.p?.height,
+          ),
+        );
+        final padding = switch ((block.nodes.single as markdown.Element).tag) {
+          'h1' => widget.styleSheet?.h1Padding,
+          'h2' => widget.styleSheet?.h2Padding,
+          'h3' => widget.styleSheet?.h3Padding,
+          _ => widget.styleSheet?.pPadding,
+        };
+        Widget decorated = padding == null
+            ? rich
+            : Padding(padding: padding, child: rich);
+        final tag = (block.nodes.single as markdown.Element).tag;
+        if (tag == 'blockquote') {
+          decorated = Container(
+            padding: widget.styleSheet?.blockquotePadding,
+            decoration: widget.styleSheet?.blockquoteDecoration,
+            child: decorated,
+          );
+        } else if (tag == 'pre') {
+          decorated = Container(
+            padding: widget.styleSheet?.codeblockPadding,
+            decoration: widget.styleSheet?.codeblockDecoration,
+            child: decorated,
+          );
+        } else if (tag == 'ul' || tag == 'ol') {
+          decorated = Padding(
+            padding: const EdgeInsetsDirectional.only(start: 16),
+            child: decorated,
+          );
+        }
+        children.add(
+          widget.selectable ? SelectionArea(child: decorated) : decorated,
+        );
+      }
+      previousBlock = block;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: children,
+    );
+  }
+
+  double _blockGap(_ParsedBlock? previous, _ParsedBlock current) {
+    final defaultGap = widget.styleSheet?.blockSpacing ?? 8.0;
+    if (previous == null) return 0;
+    final previousTag = _rootTag(previous);
+    final currentTag = _rootTag(current);
+    // MarkdownBody collapses the paragraph spacing around a quote immediately
+    // followed by a fenced code block by half the usual block gap.
+    if (previousTag == 'blockquote' && currentTag == 'pre') {
+      return defaultGap / 2;
+    }
+    return defaultGap;
+  }
+
+  String? _rootTag(_ParsedBlock block) =>
+      block.nodes.length == 1 && block.nodes.single is markdown.Element
+      ? (block.nodes.single as markdown.Element).tag
+      : null;
+
+  TextStyle _blockTextStyle(BuildContext context, _ParsedBlock block) =>
+      switch (_rootTag(block)) {
+        'h1' => widget.styleSheet?.h1,
+        'h2' => widget.styleSheet?.h2,
+        'h3' => widget.styleSheet?.h3,
+        'blockquote' => widget.styleSheet?.blockquote,
+        'pre' => widget.styleSheet?.code,
+        _ => widget.styleSheet?.p,
+      } ??
+      DefaultTextStyle.of(context).style;
+
+  bool _canAnimate(_ParsedBlock block) {
+    if (block.nodes.length != 1 || block.nodes.single is! markdown.Element) {
+      return false;
+    }
+    final tag = (block.nodes.single as markdown.Element).tag;
+    return switch (tag) {
+      'p' ||
+      'h1' ||
+      'h2' ||
+      'h3' ||
+      'blockquote' ||
+      'pre' ||
+      'ul' ||
+      'ol' => true,
+      _ => false,
+    };
+  }
+
+  TextSpan? _activeSpan(BuildContext context, _ParsedBlock block) {
+    final root = block.nodes.single as markdown.Element;
+    final base = _blockTextStyle(context, block);
+    final glyphs = <_VisibleGlyph>[];
+    var cursor = 0;
+    var mappingFailed = false;
+    var orderedIndex = int.tryParse(root.attributes['start'] ?? '') ?? 1;
+    void visit(markdown.Node node, TextStyle style) {
+      if (node is markdown.Text) {
+        final text = node.text;
+        final found = block.source.indexOf(text, cursor);
+        if (found < 0) {
+          mappingFailed = true;
+          return;
+        }
+        final offset = found;
+        for (var i = 0; i < text.length; i++) {
+          glyphs.add(_VisibleGlyph(text[i], block.start + offset + i, style));
+        }
+        cursor = offset + text.length;
+        return;
+      }
+      if (node is! markdown.Element) return;
+      var next = style;
+      switch (node.tag) {
+        case 'li':
+          if (glyphs.isNotEmpty) {
+            glyphs.add(_VisibleGlyph('\n', -1, next));
+          }
+          final marker = root.tag == 'ol' ? '${orderedIndex++}. ' : '• ';
+          glyphs.add(_VisibleGlyph(marker, -1, next));
+        case 'strong':
+          next = next.merge(widget.styleSheet?.strong);
+        case 'em':
+          next = next.merge(widget.styleSheet?.em);
+        case 'code':
+          next = next.merge(widget.styleSheet?.code);
+        case 'a':
+          next = next.merge(widget.styleSheet?.a);
+        case 'br':
+          glyphs.add(_VisibleGlyph('\n', -1, next));
+      }
+      for (final child in node.children ?? const <markdown.Node>[]) {
+        visit(child, next);
+      }
+    }
+
+    for (final child in root.children ?? const <markdown.Node>[]) {
+      visit(child, base);
+    }
+    if (mappingFailed) return null;
+    return _glyphSpan(context, glyphs);
+  }
+
+  TextSpan _glyphSpan(BuildContext context, List<_VisibleGlyph> glyphs) {
+    final children = <InlineSpan>[];
+    _VisibleGlyph? previous;
+    var buffer = StringBuffer();
+    void flush() {
+      if (previous == null) return;
+      final color =
+          previous.style.color ?? DefaultTextStyle.of(context).style.color;
+      children.add(
+        TextSpan(
+          text: buffer.toString(),
+          style: color == null
+              ? previous.style
+              : _fadeStyle(previous.style, color, previous.opacity),
+        ),
+      );
+      buffer = StringBuffer();
+    }
+
+    for (final glyph in glyphs) {
+      final next = glyph.copyWith(
+        opacity: _opacityAt(glyph.sourceOffset, widget.ranges),
+      );
+      if (previous != null &&
+          (previous.style != next.style || previous.opacity != next.opacity)) {
+        flush();
+      }
+      previous = next;
+      buffer.write(next.text);
+    }
+    flush();
+    return TextSpan(children: children);
+  }
+}
+
+class _ParsedBlock {
+  const _ParsedBlock(
+    this.source,
+    this.start,
+    this.end,
+    this.complete,
+    this.nodes,
+  );
+  final String source;
+  final int start;
+  final int end;
+  final bool complete;
+  final List<markdown.Node> nodes;
+}
+
+@immutable
+class _BlockKey {
+  const _BlockKey(this.start, this.source);
+  final int start;
+  final String source;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _BlockKey && other.start == start && other.source == source;
+
+  @override
+  int get hashCode => Object.hash(start, source);
+}
+
+TextStyle _fadeStyle(TextStyle style, Color color, double opacity) {
+  final decorationColor = style.decorationColor;
+  return style.copyWith(
+    color: color.withValues(alpha: color.a * opacity),
+    decorationColor: decorationColor?.withValues(
+      alpha: decorationColor.a * opacity,
+    ),
+  );
 }
