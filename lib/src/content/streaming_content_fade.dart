@@ -476,15 +476,15 @@ class _StreamingMarkdownDocumentState extends State<StreamingMarkdownDocument> {
           continue;
         }
         final blockStyle = _blockTextStyle(context, block);
-        final rich = RichText(
-          text: span,
-          textScaler:
-              widget.styleSheet?.textScaler ?? MediaQuery.textScalerOf(context),
-          strutStyle: StrutStyle(
-            fontFamily: blockStyle.fontFamily,
-            fontSize: blockStyle.fontSize ?? widget.styleSheet?.p?.fontSize,
-            height: blockStyle.height ?? widget.styleSheet?.p?.height,
-          ),
+        // Match MarkdownBody's paragraph rendering exactly: a Text.rich whose
+        // root span carries the block style, with no explicit StrutStyle.
+        // Using RichText+StrutStyle here previously produced slightly different
+        // line metrics than Text, which shifted the gap by a few pixels when a
+        // block transitioned from active to settled.
+        final rich = Text.rich(
+          TextSpan(style: blockStyle, children: span.children),
+          textScaler: widget.styleSheet?.textScaler,
+          textAlign: TextAlign.start,
         );
         final padding = switch ((block.nodes.single as markdown.Element).tag) {
           'h1' => widget.styleSheet?.h1Padding,

@@ -148,10 +148,18 @@ void main() {
         tester.widget<RichText>(find.byType(RichText)).text as TextSpan;
     expect(span.toPlainText(), contains('• One\n• Two'));
     expect(span.toPlainText(), isNot(contains('-')));
-    final children = span.children!.cast<TextSpan>().toList();
-    final alphas = children
-        .map((child) => child.style?.color?.a)
-        .whereType<double>();
+    // Text.rich wraps the supplied span in a parent span, so collect alphas
+    // recursively from the whole span tree.
+    final alphas = <double>[];
+    void collect(InlineSpan s) {
+      if (s is TextSpan) {
+        final a = s.style?.color?.a;
+        if (a != null) alphas.add(a);
+        s.children?.forEach(collect);
+      }
+    }
+
+    collect(span);
     expect(alphas.any((alpha) => (alpha - .9).abs() < .01), isTrue);
     expect(alphas.any((alpha) => (alpha - .2).abs() < .01), isTrue);
   });
