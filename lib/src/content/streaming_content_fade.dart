@@ -150,6 +150,7 @@ class _StreamingContentFadeState extends State<StreamingContentFade>
 
   void _onTick(Duration elapsed) {
     _elapsed = _tickerBase + elapsed;
+    _pruneSettled();
     if (!_hasActiveRanges(_elapsed)) {
       _ticker.stop();
       if (!widget.isStreaming && mounted) {
@@ -158,6 +159,27 @@ class _StreamingContentFadeState extends State<StreamingContentFade>
       return;
     }
     if (mounted) setState(() {});
+  }
+
+  /// Drops arrivals whose fade has completed.
+  ///
+  /// Without this the range list grows for the entire stream (one entry per
+  /// received delta), making the per-frame opacity lookup progressively more
+  /// expensive. Settled arrivals render at full opacity anyway, so removing
+  /// them is a no-op visually and keeps the working set bounded by the number
+  /// of concurrently fading deltas.
+  void _pruneSettled() {
+    var settled = 0;
+    for (final arrival in _arrivals) {
+      if (_elapsed - arrival.arrivedAt >= widget.fadeDuration) {
+        settled++;
+      } else {
+        // Arrivals are appended in time order, so the first un-settled one
+        // ends the run of settled arrivals.
+        break;
+      }
+    }
+    if (settled > 0) _arrivals.removeRange(0, settled);
   }
 
   bool _hasActiveRanges(Duration now) =>
@@ -402,6 +424,14 @@ class _StreamingMarkdownDocumentState extends State<StreamingMarkdownDocument> {
   final Map<_BlockKey, _ParsedBlock> _parsedBlocks =
       <_BlockKey, _ParsedBlock>{};
 
+  // Glyph structure of the single active (growing) block. Its source changes
+  // only when new content arrives, so this is recomputed once per content
+  // update rather than once per animation frame. Only the per-frame opacity
+  // mapping runs on top of it.
+  String? _glyphSource;
+  Object? _glyphStyleIdentity;
+  List<_VisibleGlyph>? _glyphs;
+
   @override
   void initState() {
     super.initState();
@@ -413,6 +443,8 @@ class _StreamingMarkdownDocumentState extends State<StreamingMarkdownDocument> {
     super.didUpdateWidget(oldWidget);
     if (widget.styleIdentity != oldWidget.styleIdentity) {
       _settledWidgets.clear();
+      _glyphs = null;
+      _glyphSource = null;
     }
     if (widget.source != _parsedSource) _parse();
   }
@@ -575,6 +607,27 @@ class _StreamingMarkdownDocumentState extends State<StreamingMarkdownDocument> {
   }
 
   TextSpan? _activeSpan(BuildContext context, _ParsedBlock block) {
+    final glyphs = _glyphsFor(context, block);
+    if (glyphs == null) return null;
+    return _glyphSpan(context, glyphs);
+  }
+
+  /// Returns the cached glyph structure of [block], rebuilding it only when
+  /// the block source or the active style identity changes.
+  List<_VisibleGlyph>? _glyphsFor(BuildContext context, _ParsedBlock block) {
+    if (_glyphs != null &&
+        _glyphSource == block.source &&
+        _glyphStyleIdentity == widget.styleIdentity) {
+      return _glyphs;
+    }
+    final glyphs = _buildGlyphs(context, block);
+    _glyphSource = block.source;
+    _glyphStyleIdentity = widget.styleIdentity;
+    _glyphs = glyphs;
+    return glyphs;
+  }
+
+  List<_VisibleGlyph>? _buildGlyphs(BuildContext context, _ParsedBlock block) {
     final root = block.nodes.single as markdown.Element;
     final base = _blockTextStyle(context, block);
     final glyphs = <_VisibleGlyph>[];
@@ -625,38 +678,52 @@ class _StreamingMarkdownDocumentState extends State<StreamingMarkdownDocument> {
       visit(child, base);
     }
     if (mappingFailed) return null;
-    return _glyphSpan(context, glyphs);
+    return glyphs;
   }
 
   TextSpan _glyphSpan(BuildContext context, List<_VisibleGlyph> glyphs) {
+    final ranges = widget.ranges;
     final children = <InlineSpan>[];
-    _VisibleGlyph? previous;
-    var buffer = StringBuffer();
+    final buffer = StringBuffer();
+    TextStyle? runStyle;
+    var runOpacity = 1.0;
+    var hasRun = false;
+    var rangeIndex = 0;
+    final defaultColor = DefaultTextStyle.of(context).style.color;
+
     void flush() {
-      if (previous == null) return;
-      final color =
-          previous.style.color ?? DefaultTextStyle.of(context).style.color;
+      if (!hasRun) return;
+      final color = runStyle?.color ?? defaultColor;
       children.add(
         TextSpan(
           text: buffer.toString(),
           style: color == null
-              ? previous.style
-              : _fadeStyle(previous.style, color, previous.opacity),
+              ? runStyle
+              : _fadeStyle(runStyle!, color, runOpacity),
         ),
       );
-      buffer = StringBuffer();
+      buffer.clear();
+      hasRun = false;
     }
 
     for (final glyph in glyphs) {
-      final next = glyph.copyWith(
-        opacity: _opacityAt(glyph.sourceOffset, widget.ranges),
-      );
-      if (previous != null &&
-          (previous.style != next.style || previous.opacity != next.opacity)) {
+      final offset = glyph.sourceOffset;
+      // Ranges and glyphs are both in source order, so a single forward
+      // cursor replaces a full range scan per glyph (O(n + r) not O(n * r)).
+      while (rangeIndex < ranges.length && ranges[rangeIndex].end <= offset) {
+        rangeIndex++;
+      }
+      final glyphOpacity =
+          rangeIndex < ranges.length && offset >= ranges[rangeIndex].start
+          ? ranges[rangeIndex].opacity
+          : 1.0;
+      if (hasRun && (runStyle != glyph.style || runOpacity != glyphOpacity)) {
         flush();
       }
-      previous = next;
-      buffer.write(next.text);
+      runStyle = glyph.style;
+      runOpacity = glyphOpacity;
+      hasRun = true;
+      buffer.write(glyph.text);
     }
     flush();
     return TextSpan(children: children);
