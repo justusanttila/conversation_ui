@@ -17,6 +17,7 @@ class ConversationComposer extends StatefulWidget {
   final ValueChanged<String>? onChanged;
   final VoidCallback? onHeightChanged;
   final bool submitOnShiftEnter;
+  final bool submitInsideField;
 
   const ConversationComposer({
     super.key,
@@ -33,6 +34,7 @@ class ConversationComposer extends StatefulWidget {
     this.onChanged,
     this.onHeightChanged,
     this.submitOnShiftEnter = true,
+    this.submitInsideField = false,
   });
 
   @override
@@ -76,10 +78,35 @@ class _ConversationComposerState extends State<ConversationComposer> {
     widget.onSubmit!(widget.controller.text.trim());
   }
 
+  Widget _actionButton(bool isBusy) {
+    if (isBusy) {
+      return IconButton(
+        key: const Key('conversation-composer-cancel'),
+        tooltip: 'Stop generation',
+        onPressed: widget.onCancel,
+        icon: const Icon(Icons.stop),
+      );
+    }
+    final canSubmit = _canSubmit;
+    return IconButton(
+      key: const Key('conversation-composer-submit'),
+      tooltip: widget.mode == ComposerMode.edit ? 'Save edit' : 'Send message',
+      onPressed: canSubmit ? _submit : null,
+      style: IconButton.styleFrom(
+        disabledForegroundColor: Theme.of(
+          context,
+        ).colorScheme.onSurface.withValues(alpha: 0.38),
+      ),
+      icon: Icon(widget.mode == ComposerMode.edit ? Icons.check : Icons.send),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isBusy = widget.mode == ComposerMode.busy;
-    final enabled = widget.mode != ComposerMode.disabled && !isBusy;
+    // Keep the field enabled while busy so an embedded cancel button remains
+    // interactive. `readOnly` prevents edits during generation.
+    final enabled = widget.mode != ComposerMode.disabled;
     final effectiveHint = isBusy && widget.status != null
         ? widget.status!
         : widget.hintText;
@@ -125,29 +152,17 @@ class _ConversationComposerState extends State<ConversationComposer> {
                     decoration: InputDecoration(
                       hintText: effectiveHint,
                       border: const OutlineInputBorder(),
+                      suffixIcon: widget.submitInsideField
+                          ? _actionButton(isBusy)
+                          : null,
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              if (isBusy)
-                IconButton(
-                  key: const Key('conversation-composer-cancel'),
-                  tooltip: 'Stop generation',
-                  onPressed: widget.onCancel,
-                  icon: const Icon(Icons.stop),
-                )
-              else
-                IconButton(
-                  key: const Key('conversation-composer-submit'),
-                  tooltip: widget.mode == ComposerMode.edit
-                      ? 'Save edit'
-                      : 'Send message',
-                  onPressed: _canSubmit ? _submit : null,
-                  icon: Icon(
-                    widget.mode == ComposerMode.edit ? Icons.check : Icons.send,
-                  ),
-                ),
+              if (!widget.submitInsideField) ...[
+                const SizedBox(width: 8),
+                _actionButton(isBusy),
+              ],
               if (widget.trailing != null) ...[
                 const SizedBox(width: 4),
                 widget.trailing!,

@@ -6,19 +6,21 @@ class MarkdownBlockView extends StatelessWidget {
   final String source;
   final MarkdownStyleSheet? styleSheet;
   final markdown.ExtensionSet? extensionSet;
+  final bool selectable;
 
   const MarkdownBlockView({
     super.key,
     required this.source,
     this.styleSheet,
     this.extensionSet,
+    this.selectable = true,
   });
 
   @override
   Widget build(BuildContext context) {
     return MarkdownBody(
       data: source,
-      selectable: true,
+      selectable: selectable,
       styleSheet: styleSheet,
       extensionSet: extensionSet,
     );

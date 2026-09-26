@@ -20,6 +20,7 @@ class ChatComposerConfig {
   final Widget? leading;
   final Widget? trailing;
   final Widget? above;
+  final bool submitInsideField;
 
   const ChatComposerConfig({
     required this.textController,
@@ -32,6 +33,7 @@ class ChatComposerConfig {
     this.leading,
     this.trailing,
     this.above,
+    this.submitInsideField = false,
   });
 }
 
@@ -95,6 +97,7 @@ class ChatConversationView extends StatelessWidget {
                 leading: composer.leading,
                 trailing: composer.trailing,
                 above: composer.above,
+                submitInsideField: composer.submitInsideField,
               ),
           ],
         );
