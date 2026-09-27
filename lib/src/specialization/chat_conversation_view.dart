@@ -51,6 +51,9 @@ class ChatConversationView extends StatelessWidget {
   final ConversationThemeData theme;
   final ValueChanged<bool>? onNearBottomChanged;
 
+  /// See [ConversationViewport.reserveTrailingViewport].
+  final bool reserveTrailingViewport;
+
   const ChatConversationView({
     super.key,
     required this.items,
@@ -63,6 +66,7 @@ class ChatConversationView extends StatelessWidget {
     this.actions,
     this.theme = const ConversationThemeData(),
     this.onNearBottomChanged,
+    this.reserveTrailingViewport = false,
   });
 
   @override
@@ -83,6 +87,7 @@ class ChatConversationView extends StatelessWidget {
                 actions: actions,
                 theme: theme,
                 onNearBottomChanged: onNearBottomChanged,
+                reserveTrailingViewport: reserveTrailingViewport,
               ),
             ),
             if (composer != null)

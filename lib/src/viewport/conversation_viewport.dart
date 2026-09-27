@@ -28,6 +28,12 @@ class ConversationViewport extends StatefulWidget {
   final ConversationActionPolicy? actions;
   final ValueChanged<bool>? onNearBottomChanged;
 
+  /// Adds one viewport of scroll space after the transcript, so a newly
+  /// submitted item can be scrolled to the top while its reply grows below
+  /// it. While set, the viewport does not follow the bottom on its own; the
+  /// transcript end, not the reserved space, counts as the bottom.
+  final bool reserveTrailingViewport;
+
   ConversationViewport({
     super.key,
     required this.items,
@@ -40,6 +46,7 @@ class ConversationViewport extends StatefulWidget {
     this.theme = const ConversationThemeData(),
     this.actions,
     this.onNearBottomChanged,
+    this.reserveTrailingViewport = false,
   }) : assert(bottomInset >= 0),
        assert(
          _hasUniqueIds(items),
@@ -98,6 +105,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
       });
     }
     if (wasNearBottom &&
+        !widget.reserveTrailingViewport &&
         (bottomInsetChanged ||
             (streamingChanged &&
                 widget.streamingItemId != null &&
@@ -137,6 +145,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
     final inset = MediaQuery.viewInsetsOf(context).bottom;
     if (inset > _previousKeyboardInset &&
         _nearBottom &&
+        !widget.reserveTrailingViewport &&
         widget.behavior.keepBottomOnKeyboardOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _nearBottom) unawaited(_scrollToBottom(false));
@@ -203,19 +212,21 @@ class _ConversationViewportState extends State<ConversationViewport> {
           scrollController: _scrollController,
           duration: (_) => widget.behavior.scrollDuration,
           curve: (_) => Curves.fastOutSlowIn,
-          alignment: 0,
+          alignment: _bottomAlignment,
+          rect: _bottomRect,
         );
       } else {
         _listController.jumpToItem(
           index: widget.items.length,
           scrollController: _scrollController,
-          alignment: 0,
+          alignment: _bottomAlignment,
+          rect: _bottomRect,
         );
       }
       return generation == _scrollGeneration;
     } catch (_) {
       if (!mounted || !_scrollController.hasClients) return false;
-      final target = _scrollController.position.maxScrollExtent;
+      final target = _transcriptEndOffset;
       if (animated && !widget.behavior.reducedMotion) {
         await _scrollController.animateTo(
           target,
@@ -227,6 +238,30 @@ class _ConversationViewportState extends State<ConversationViewport> {
       }
       return generation == _scrollGeneration;
     }
+  }
+
+  /// Aligns the trailing inset row to the viewport end. Without reserved
+  /// space, leading alignment simply clamps to the maximum scroll extent.
+  double get _bottomAlignment => widget.reserveTrailingViewport ? 1 : 0;
+
+  /// With reserved space, reveals the inset row plus the list's own bottom
+  /// padding, which [_bottomAlignment] would otherwise leave below the fold.
+  Rect? get _bottomRect {
+    if (!widget.reserveTrailingViewport) return null;
+    final padding = widget.theme.viewportPadding.resolve(
+      Directionality.of(context),
+    );
+    return Rect.fromLTWH(0, 0, 0, widget.bottomInset + padding.bottom);
+  }
+
+  /// The offset that shows the end of the transcript at the viewport bottom.
+  double get _transcriptEndOffset {
+    final position = _scrollController.position;
+    if (!widget.reserveTrailingViewport) return position.maxScrollExtent;
+    return (position.maxScrollExtent - position.viewportDimension).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
   }
 
   Future<bool> _scrollToTop(bool animated) async {
@@ -303,7 +338,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
   bool _isNearBottom(double? threshold) {
     if (!_scrollController.hasClients) return false;
     return _scrollController.position.pixels >=
-        _scrollController.position.maxScrollExtent -
+        _transcriptEndOffset -
             (threshold ?? widget.behavior.nearBottomThreshold);
   }
 
@@ -357,6 +392,12 @@ class _ConversationViewportState extends State<ConversationViewport> {
             ),
           ),
         ),
+        if (widget.reserveTrailingViewport)
+          const SliverFillRemaining(
+            key: ValueKey<String>('conversation-reserved-viewport'),
+            hasScrollBody: true,
+            child: SizedBox.shrink(),
+          ),
       ],
     );
   }

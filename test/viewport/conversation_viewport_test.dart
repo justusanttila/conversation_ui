@@ -185,6 +185,126 @@ void main() {
     expect(scrollable.position.pixels, scrollable.position.maxScrollExtent);
   });
 
+  group('reserved trailing viewport', () {
+    Widget viewport(
+      ConversationController controller, {
+      required List<ConversationItem> items,
+      required bool reserve,
+      ConversationItemId? streamingItemId,
+    }) => MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          height: 180,
+          child: ConversationViewport(
+            items: items,
+            controller: controller,
+            streamingItemId: streamingItemId,
+            reserveTrailingViewport: reserve,
+          ),
+        ),
+      ),
+    );
+
+    ScrollPosition position(WidgetTester tester) =>
+        tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+
+    double topOf(WidgetTester tester, String text) =>
+        tester.getRect(find.text(text)).top -
+        tester.getRect(find.byType(CustomScrollView)).top;
+
+    testWidgets('lets the last item scroll to the top', (tester) async {
+      final controller = ConversationController();
+      await tester.pumpWidget(
+        viewport(controller, items: items(8), reserve: true),
+      );
+      await tester.pumpAndSettle();
+
+      expect(await controller.scrollToItem('item-7', animated: false), isTrue);
+      await tester.pump();
+      expect(topOf(tester, 'message 7'), lessThan(40));
+    });
+
+    testWidgets('does not follow a growing reply to the bottom', (
+      tester,
+    ) async {
+      final controller = ConversationController();
+      final transcript = items(8);
+      await tester.pumpWidget(
+        viewport(
+          controller,
+          items: transcript,
+          reserve: true,
+          streamingItemId: 'item-7',
+        ),
+      );
+      await tester.pumpAndSettle();
+      await controller.scrollToItem('item-6', animated: false);
+      await tester.pump();
+      final before = position(tester).pixels;
+
+      await tester.pumpWidget(
+        viewport(
+          controller,
+          items: [
+            ...transcript.take(7),
+            ConversationItem(
+              id: 'item-7',
+              role: ConversationRole.assistant,
+              blocks: [TextBlock('message 7 ' * 20)],
+            ),
+          ],
+          reserve: true,
+          streamingItemId: 'item-7',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(position(tester).pixels, before);
+    });
+
+    testWidgets('scrollToBottom shows the transcript end, not the space', (
+      tester,
+    ) async {
+      final controller = ConversationController();
+      await tester.pumpWidget(
+        viewport(controller, items: items(30), reserve: true),
+      );
+      await tester.pumpAndSettle();
+
+      expect(await controller.scrollToBottom(animated: false), isTrue);
+      await tester.pump();
+      final scroll = position(tester);
+      expect(
+        scroll.pixels,
+        closeTo(scroll.maxScrollExtent - scroll.viewportDimension, 1),
+      );
+      expect(controller.isNearBottom(), isTrue);
+    });
+
+    testWidgets('releasing the space removes it', (tester) async {
+      final controller = ConversationController();
+      await tester.pumpWidget(
+        viewport(controller, items: items(30), reserve: false),
+      );
+      await tester.pumpAndSettle();
+      final unreserved = position(tester).maxScrollExtent;
+
+      await tester.pumpWidget(
+        viewport(controller, items: items(30), reserve: true),
+      );
+      await tester.pump();
+      expect(
+        position(tester).maxScrollExtent,
+        closeTo(unreserved + position(tester).viewportDimension, 1),
+      );
+
+      await tester.pumpWidget(
+        viewport(controller, items: items(30), reserve: false),
+      );
+      await tester.pump();
+      expect(position(tester).maxScrollExtent, closeTo(unreserved, 1));
+    });
+  });
+
   testWidgets('loaded items honor the default initial bottom position', (
     tester,
   ) async {
