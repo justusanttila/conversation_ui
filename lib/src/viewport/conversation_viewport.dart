@@ -73,10 +73,19 @@ class _ConversationViewportState extends State<ConversationViewport> {
   double _previousKeyboardInset = 0;
   int _scrollGeneration = 0;
 
+  /// The viewport's height at the last metrics change, and whether the
+  /// transcript end was in view as of the last scroll: when the viewport
+  /// gets shorter (a keyboard opening under a Scaffold, which removes its
+  /// inset from the body's MediaQuery), what was at the bottom stays there.
+  double? _lastViewportDimension;
+  bool _atBottomBeforeResize = false;
+
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_updateNearBottom);
+    _scrollController
+      ..addListener(_updateNearBottom)
+      ..addListener(_trackBottomForResize);
     _attachController(widget.controller);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_applyInitialPosition());
@@ -171,6 +180,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
     widget.controller.detach(owner: _controllerAttachment);
     _scrollController
       ..removeListener(_updateNearBottom)
+      ..removeListener(_trackBottomForResize)
       ..dispose();
     super.dispose();
   }
@@ -335,6 +345,29 @@ class _ConversationViewportState extends State<ConversationViewport> {
     });
   }
 
+  void _trackBottomForResize() => _atBottomBeforeResize = _isNearBottom(null);
+
+  bool _onScrollMetrics(ScrollMetricsNotification notification) {
+    if (notification.depth != 0) return false;
+    final viewport = notification.metrics.viewportDimension;
+    final previous = _lastViewportDimension;
+    _lastViewportDimension = viewport;
+    if (previous != null &&
+        viewport < previous &&
+        _atBottomBeforeResize &&
+        widget.behavior.keepBottomOnKeyboardOpen &&
+        _scrollController.hasClients) {
+      final position = _scrollController.position;
+      final target = (position.pixels + previous - viewport).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      if (target != position.pixels) _scrollController.jumpTo(target);
+    }
+    if (_scrollController.hasClients) _trackBottomForResize();
+    return false;
+  }
+
   bool _isNearBottom(double? threshold) {
     if (!_scrollController.hasClients) return false;
     return _scrollController.position.pixels >=
@@ -352,6 +385,13 @@ class _ConversationViewportState extends State<ConversationViewport> {
       return widget.builders.emptyBuilder?.call(context) ??
           const Center(child: Text('No messages yet'));
     }
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: _onScrollMetrics,
+      child: _scrollView(),
+    );
+  }
+
+  Widget _scrollView() {
     return CustomScrollView(
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
