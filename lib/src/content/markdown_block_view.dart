@@ -18,10 +18,19 @@ class MarkdownBlockView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Tables keep their columns as wide as their text and scroll sideways,
+    // rather than squeezing every column into a narrow panel. (The package
+    // scrolls a table only with fixed or intrinsic column widths.)
+    final sheet = styleSheet ?? MarkdownStyleSheet.fromTheme(Theme.of(context));
+    final width = sheet.tableColumnWidth;
+    final scrolling =
+        width is FixedColumnWidth || width is IntrinsicColumnWidth;
     return MarkdownBody(
       data: source,
       selectable: selectable,
-      styleSheet: styleSheet,
+      styleSheet: scrolling
+          ? sheet
+          : sheet.copyWith(tableColumnWidth: const IntrinsicColumnWidth()),
       extensionSet: extensionSet,
     );
   }
