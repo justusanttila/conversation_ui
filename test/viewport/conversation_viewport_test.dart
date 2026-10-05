@@ -37,6 +37,49 @@ void main() {
     expect(intent?.kind, ConversationActionKind.copy);
   });
 
+  testWidgets('a shorter viewport keeps the transcript end in view', (
+    tester,
+  ) async {
+    // As a keyboard opening under a Scaffold does: the body shrinks, and
+    // its MediaQuery shows no inset.
+    final below = ValueNotifier<double>(0);
+    addTearDown(below.dispose);
+    final controller = ConversationController();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder<double>(
+            valueListenable: below,
+            builder: (context, height, _) => Column(
+              children: [
+                Expanded(
+                  child: ConversationViewport(
+                    items: items(40),
+                    controller: controller,
+                  ),
+                ),
+                SizedBox(height: height),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    expect(position.pixels, position.maxScrollExtent);
+
+    for (final height in [80.0, 160.0, 300.0]) {
+      below.value = height;
+      await tester.pump();
+      await tester.pump();
+      expect(position.pixels, closeTo(position.maxScrollExtent, 0.5));
+    }
+    expect(find.text('message 39'), findsOneWidget);
+  });
+
   testWidgets(
     'missing stable IDs fail safely and duplicate IDs explain the contract',
     (tester) async {
