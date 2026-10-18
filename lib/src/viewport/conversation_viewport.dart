@@ -29,6 +29,15 @@ class ConversationViewport extends StatefulWidget {
   final ConversationActionPolicy? actions;
   final ValueChanged<bool>? onNearBottomChanged;
 
+  /// An item whose position decides [onAnchorBelowViewportChanged], such as
+  /// the newest submitted message.
+  final ConversationItemId? anchorItemId;
+
+  /// Reports whether [anchorItemId] lies entirely below the visible area,
+  /// i.e. the reader has scrolled up past it. Without an anchor this reports
+  /// the opposite of near-bottom.
+  final ValueChanged<bool>? onAnchorBelowViewportChanged;
+
   /// Adds one viewport of scroll space after the transcript, so a newly
   /// submitted item can be scrolled to the top while its reply grows below
   /// it. While set, the viewport does not follow the bottom on its own; the
@@ -47,6 +56,8 @@ class ConversationViewport extends StatefulWidget {
     this.theme = const ConversationThemeData(),
     this.actions,
     this.onNearBottomChanged,
+    this.anchorItemId,
+    this.onAnchorBelowViewportChanged,
     this.reserveTrailingViewport = false,
   }) : assert(bottomInset >= 0),
        assert(
@@ -69,6 +80,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
   final Object _controllerAttachment = Object();
   bool _nearBottom = false;
   bool _hasPublishedNearBottom = false;
+  bool? _publishedAnchorBelow;
   bool _hasAppliedInitialPosition = false;
   bool _hasScheduledNearBottomUpdate = false;
   double _previousKeyboardInset = 0;
@@ -122,7 +134,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
     if (wasNearBottom &&
         !_detached &&
         !widget.reserveTrailingViewport &&
-        (bottomInsetChanged ||
+        ((bottomInsetChanged && widget.behavior.followBottomOnInsetChange) ||
             (streamingChanged &&
                 widget.streamingItemId != null &&
                 widget.behavior.followStreamingWhenNearBottom) ||
@@ -342,12 +354,34 @@ class _ConversationViewportState extends State<ConversationViewport> {
   void _updateNearBottom() {
     if (!_scrollController.hasClients) return;
     if (_detached && _reachedEndAgain()) _detached = false;
+    _updateAnchorBelow();
     final isNear = _isNearBottom(widget.behavior.nearBottomThreshold);
     if (_hasPublishedNearBottom && isNear == _nearBottom) return;
     _nearBottom = isNear;
     _hasPublishedNearBottom = true;
     widget.controller.setNearBottom(isNear);
     widget.onNearBottomChanged?.call(isNear);
+  }
+
+  void _updateAnchorBelow() {
+    final callback = widget.onAnchorBelowViewportChanged;
+    if (callback == null || !_scrollController.hasClients) return;
+    final below = _isAnchorBelowViewport();
+    if (below == _publishedAnchorBelow) return;
+    _publishedAnchorBelow = below;
+    callback(below);
+  }
+
+  bool _isAnchorBelowViewport() {
+    final index = widget.items.indexWhere(
+      (item) => item.id == widget.anchorItemId,
+    );
+    if (index < 0 || !_listController.isAttached) {
+      return !_isNearBottom(null);
+    }
+    final visible = _listController.visibleRange;
+    if (visible == null) return !_isNearBottom(null);
+    return index > visible.$2;
   }
 
   /// Back at the end: within the near-bottom threshold while the user is

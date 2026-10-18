@@ -228,6 +228,61 @@ void main() {
     expect(scrollable.position.pixels, scrollable.position.maxScrollExtent);
   });
 
+  testWidgets('manualScroll behavior does not follow a growing reply', (
+    tester,
+  ) async {
+    Widget build(int step, ConversationBehavior behavior) {
+      final base = items(20);
+      final transcript = [
+        ...base.take(base.length - 1),
+        ConversationItem(
+          id: base.last.id,
+          role: ConversationRole.assistant,
+          blocks: [TextBlock('streamed ${'word ' * step * 6}')],
+        ),
+      ];
+      return MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 180,
+            child: ConversationViewport(
+              items: transcript,
+              controller: ConversationController(),
+              streamingItemId: transcript.last.id,
+              behavior: behavior,
+            ),
+          ),
+        ),
+      );
+    }
+
+    Future<(double, double)> grow(ConversationBehavior behavior) async {
+      await tester.pumpWidget(
+        build(
+          1,
+          const ConversationBehavior(
+            initialPosition: InitialConversationPosition.bottom,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      final before = position.pixels;
+      await tester.pumpWidget(build(8, behavior));
+      await tester.pump();
+      await tester.pump();
+      return (before, position.pixels);
+    }
+
+    final followed = await grow(const ConversationBehavior());
+    expect(followed.$2, greaterThan(followed.$1));
+
+    final held = await grow(const ConversationBehavior.manualScroll());
+    expect(held.$2, closeTo(held.$1, 0.5));
+  });
+
   group('user scroll overrides following the bottom', () {
     Widget streaming(
       ConversationController controller,
