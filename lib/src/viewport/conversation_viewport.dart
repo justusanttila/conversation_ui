@@ -471,6 +471,17 @@ class _ConversationViewportState extends State<ConversationViewport> {
   }
 
   Widget _scrollView() {
+    return LayoutBuilder(
+      builder: (context, constraints) => _scrollViewWith(
+        reservedExtent: constraints.hasBoundedHeight
+            ? constraints.maxHeight
+            : 0,
+      ),
+    );
+  }
+
+  Widget _scrollViewWith({required double reservedExtent}) {
+    final reserve = widget.reserveTrailingViewport;
     return CustomScrollView(
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
@@ -511,12 +522,21 @@ class _ConversationViewportState extends State<ConversationViewport> {
             ),
           ),
         ),
-        if (widget.reserveTrailingViewport)
-          const SliverFillRemaining(
-            key: ValueKey<String>('conversation-reserved-viewport'),
-            hasScrollBody: true,
-            child: SizedBox.shrink(),
+        // One viewport of space after the transcript. It appears at once so a
+        // pinned item can be scrolled to, but shrinks over time when released:
+        // the scroll position follows the shrinking extent instead of the
+        // content jumping when the space vanishes in a single frame.
+        SliverToBoxAdapter(
+          child: TweenAnimationBuilder<double>(
+            key: const ValueKey<String>('conversation-reserved-viewport'),
+            tween: Tween<double>(end: reserve ? reservedExtent : 0),
+            duration: reserve || widget.behavior.reducedMotion
+                ? Duration.zero
+                : widget.behavior.scrollDuration,
+            curve: Curves.easeOutCubic,
+            builder: (context, height, _) => SizedBox(height: height),
           ),
+        ),
       ],
     );
   }

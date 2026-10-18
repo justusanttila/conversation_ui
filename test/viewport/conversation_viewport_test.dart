@@ -529,6 +529,14 @@ void main() {
         viewport(controller, items: items(30), reserve: false),
       );
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      // Mid-release: shrinking, not yet gone and no longer fully reserved.
+      expect(position(tester).maxScrollExtent, greaterThan(unreserved + 1));
+      expect(
+        position(tester).maxScrollExtent,
+        lessThan(unreserved + position(tester).viewportDimension - 1),
+      );
+      await tester.pumpAndSettle();
       expect(position(tester).maxScrollExtent, closeTo(unreserved, 1));
     });
   });
