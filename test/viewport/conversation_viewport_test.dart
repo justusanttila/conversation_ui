@@ -228,6 +228,98 @@ void main() {
     expect(scrollable.position.pixels, scrollable.position.maxScrollExtent);
   });
 
+  group('user scroll overrides following the bottom', () {
+    Widget streaming(
+      ConversationController controller,
+      List<ConversationItem> transcript,
+    ) => MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          height: 180,
+          child: ConversationViewport(
+            items: transcript,
+            controller: controller,
+            streamingItemId: transcript.last.id,
+          ),
+        ),
+      ),
+    );
+
+    List<ConversationItem> grown(List<ConversationItem> base, int step) => [
+      ...base.take(base.length - 1),
+      ConversationItem(
+        id: base.last.id,
+        role: ConversationRole.assistant,
+        blocks: [TextBlock('streamed ${'word ' * step * 6}')],
+      ),
+    ];
+
+    testWidgets('a small drag up stops the follow at once', (tester) async {
+      final controller = ConversationController();
+      final base = items(20);
+      await tester.pumpWidget(streaming(controller, grown(base, 1)));
+      await tester.pumpAndSettle();
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      expect(position.pixels, position.maxScrollExtent);
+
+      // Still inside the near-bottom threshold, yet the reader has left.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 30));
+      await tester.pump();
+      final held = position.pixels;
+      expect(held, lessThan(position.maxScrollExtent));
+
+      for (var step = 2; step < 6; step++) {
+        await tester.pumpWidget(streaming(controller, grown(base, step)));
+        await tester.pump();
+        await tester.pump();
+        expect(position.pixels, closeTo(held, 0.5));
+      }
+    });
+
+    testWidgets('scrolling back to the end resumes following', (tester) async {
+      final controller = ConversationController();
+      final base = items(20);
+      await tester.pumpWidget(streaming(controller, grown(base, 1)));
+      await tester.pumpAndSettle();
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 30));
+      await tester.pump();
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -200));
+      await tester.pumpAndSettle();
+      expect(position.pixels, position.maxScrollExtent);
+
+      await tester.pumpWidget(streaming(controller, grown(base, 5)));
+      await tester.pump();
+      await tester.pump();
+      expect(position.pixels, closeTo(position.maxScrollExtent, 0.5));
+    });
+
+    testWidgets('an explicit scrollToBottom reattaches', (tester) async {
+      final controller = ConversationController();
+      final base = items(20);
+      await tester.pumpWidget(streaming(controller, grown(base, 1)));
+      await tester.pumpAndSettle();
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 30));
+      await tester.pump();
+      await controller.scrollToBottom(animated: false);
+      await tester.pump();
+
+      await tester.pumpWidget(streaming(controller, grown(base, 5)));
+      await tester.pump();
+      await tester.pump();
+      expect(position.pixels, closeTo(position.maxScrollExtent, 0.5));
+    });
+  });
+
   group('reserved trailing viewport', () {
     Widget viewport(
       ConversationController controller, {
@@ -321,6 +413,44 @@ void main() {
         closeTo(scroll.maxScrollExtent - scroll.viewportDimension, 1),
       );
       expect(controller.isNearBottom(), isTrue);
+    });
+
+    testWidgets('a shorter viewport does not pull the pinned item down', (
+      tester,
+    ) async {
+      final below = ValueNotifier<double>(0);
+      addTearDown(below.dispose);
+      final controller = ConversationController();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ValueListenableBuilder<double>(
+              valueListenable: below,
+              builder: (context, height, _) => Column(
+                children: [
+                  Expanded(
+                    child: ConversationViewport(
+                      items: items(40),
+                      controller: controller,
+                      reserveTrailingViewport: true,
+                    ),
+                  ),
+                  SizedBox(height: height),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await controller.scrollToItem('item-39', animated: false);
+      await tester.pump();
+      final before = position(tester).pixels;
+
+      below.value = 200;
+      await tester.pump();
+      await tester.pump();
+      expect(position(tester).pixels, closeTo(before, 0.5));
     });
 
     testWidgets('releasing the space removes it', (tester) async {

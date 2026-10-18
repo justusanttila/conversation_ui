@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:super_sliver_list/super_sliver_list.dart';
 
 import '../configuration/conversation_action_policy.dart';
@@ -80,6 +81,11 @@ class _ConversationViewportState extends State<ConversationViewport> {
   double? _lastViewportDimension;
   bool _atBottomBeforeResize = false;
 
+  /// Set the moment the user scrolls toward the start, which stops every
+  /// automatic follow of the bottom until they scroll back to the end or
+  /// something asks explicitly to scroll to the bottom.
+  bool _detached = false;
+
   @override
   void initState() {
     super.initState();
@@ -114,6 +120,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
       });
     }
     if (wasNearBottom &&
+        !_detached &&
         !widget.reserveTrailingViewport &&
         (bottomInsetChanged ||
             (streamingChanged &&
@@ -123,7 +130,9 @@ class _ConversationViewportState extends State<ConversationViewport> {
                 widget.streamingItemId != null &&
                 widget.behavior.followStreamingWhenNearBottom))) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _nearBottom) unawaited(_scrollToBottom(false));
+        if (mounted && _nearBottom && !_detached) {
+          unawaited(_scrollToBottom(false));
+        }
       });
     }
     _scheduleNearBottomUpdate();
@@ -154,10 +163,13 @@ class _ConversationViewportState extends State<ConversationViewport> {
     final inset = MediaQuery.viewInsetsOf(context).bottom;
     if (inset > _previousKeyboardInset &&
         _nearBottom &&
+        !_detached &&
         !widget.reserveTrailingViewport &&
         widget.behavior.keepBottomOnKeyboardOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _nearBottom) unawaited(_scrollToBottom(false));
+        if (mounted && _nearBottom && !_detached) {
+          unawaited(_scrollToBottom(false));
+        }
       });
     }
     _previousKeyboardInset = inset;
@@ -211,6 +223,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
   Future<bool> _scrollToBottom(bool animated) async {
     if (!mounted || !_scrollController.hasClients) return false;
     final generation = ++_scrollGeneration;
+    _detached = false;
     if (widget.items.isEmpty) {
       if (!animated) _scrollController.jumpTo(0);
       return true;
@@ -328,12 +341,39 @@ class _ConversationViewportState extends State<ConversationViewport> {
 
   void _updateNearBottom() {
     if (!_scrollController.hasClients) return;
+    if (_detached && _reachedEndAgain()) _detached = false;
     final isNear = _isNearBottom(widget.behavior.nearBottomThreshold);
     if (_hasPublishedNearBottom && isNear == _nearBottom) return;
     _nearBottom = isNear;
     _hasPublishedNearBottom = true;
     widget.controller.setNearBottom(isNear);
     widget.onNearBottomChanged?.call(isNear);
+  }
+
+  /// Back at the end: within the near-bottom threshold while the user is
+  /// scrolling toward it, or flush with it once they have stopped.
+  bool _reachedEndAgain() {
+    final scrollingToEnd =
+        _scrollController.position.userScrollDirection ==
+        ScrollDirection.forward;
+    return _isNearBottom(scrollingToEnd ? null : 2);
+  }
+
+  bool _onScrollNotification(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    final towardStart =
+        (notification is ScrollUpdateNotification &&
+            notification.dragDetails != null &&
+            (notification.scrollDelta ?? 0) < 0) ||
+        (notification is UserScrollNotification &&
+            notification.direction == ScrollDirection.reverse);
+    if (towardStart && !_detached) {
+      _detached = true;
+      _scrollGeneration++;
+    }
+    return false;
   }
 
   void _scheduleNearBottomUpdate() {
@@ -355,6 +395,8 @@ class _ConversationViewportState extends State<ConversationViewport> {
     if (previous != null &&
         viewport < previous &&
         _atBottomBeforeResize &&
+        !_detached &&
+        !widget.reserveTrailingViewport &&
         widget.behavior.keepBottomOnKeyboardOpen &&
         _scrollController.hasClients) {
       final position = _scrollController.position;
@@ -385,9 +427,12 @@ class _ConversationViewportState extends State<ConversationViewport> {
       return widget.builders.emptyBuilder?.call(context) ??
           const Center(child: Text('No messages yet'));
     }
-    return NotificationListener<ScrollMetricsNotification>(
-      onNotification: _onScrollMetrics,
-      child: _scrollView(),
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onScrollNotification,
+      child: NotificationListener<ScrollMetricsNotification>(
+        onNotification: _onScrollMetrics,
+        child: _scrollView(),
+      ),
     );
   }
 
