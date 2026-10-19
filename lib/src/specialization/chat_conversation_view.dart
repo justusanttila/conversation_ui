@@ -54,6 +54,12 @@ class ChatConversationView extends StatelessWidget {
   /// See [ConversationViewport.reserveTrailingViewport].
   final bool reserveTrailingViewport;
 
+  /// See [ConversationViewport.reserveAnchorItemId].
+  final ConversationItemId? reserveAnchorItemId;
+
+  /// See [ConversationViewport.reserveAnchorAlignment].
+  final double reserveAnchorAlignment;
+
   const ChatConversationView({
     super.key,
     required this.items,
@@ -67,6 +73,8 @@ class ChatConversationView extends StatelessWidget {
     this.theme = const ConversationThemeData(),
     this.onNearBottomChanged,
     this.reserveTrailingViewport = false,
+    this.reserveAnchorItemId,
+    this.reserveAnchorAlignment = 0,
   });
 
   @override
@@ -88,6 +96,8 @@ class ChatConversationView extends StatelessWidget {
                 theme: theme,
                 onNearBottomChanged: onNearBottomChanged,
                 reserveTrailingViewport: reserveTrailingViewport,
+                reserveAnchorItemId: reserveAnchorItemId,
+                reserveAnchorAlignment: reserveAnchorAlignment,
               ),
             ),
             if (composer != null)

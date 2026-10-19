@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:super_sliver_list/super_sliver_list.dart';
 
 import '../configuration/conversation_action_policy.dart';
@@ -14,6 +15,7 @@ import '../controller/conversation_controller.dart';
 import '../model/conversation_block.dart';
 import '../model/conversation_item.dart';
 import '../theme/conversation_theme.dart';
+import 'reserved_trailing_sliver.dart';
 
 /// A virtualized, stable-ID conversation list with private scroll mechanics.
 class ConversationViewport extends StatefulWidget {
@@ -28,11 +30,31 @@ class ConversationViewport extends StatefulWidget {
   final ConversationActionPolicy? actions;
   final ValueChanged<bool>? onNearBottomChanged;
 
+  /// An item whose position decides [onAnchorBelowViewportChanged], such as
+  /// the newest submitted message.
+  final ConversationItemId? anchorItemId;
+
+  /// Reports whether [anchorItemId] lies entirely below the visible area,
+  /// i.e. the reader has scrolled up past it. Without an anchor this reports
+  /// the opposite of near-bottom.
+  final ValueChanged<bool>? onAnchorBelowViewportChanged;
+
   /// Adds one viewport of scroll space after the transcript, so a newly
   /// submitted item can be scrolled to the top while its reply grows below
   /// it. While set, the viewport does not follow the bottom on its own; the
   /// transcript end, not the reserved space, counts as the bottom.
   final bool reserveTrailingViewport;
+
+  /// The item that [reserveTrailingViewport] makes room to pin at the top.
+  /// When set, the reserved space is only as large as that takes and is eaten
+  /// away as content below the item grows, with no visible movement. Without
+  /// it, a full viewport is reserved.
+  final ConversationItemId? reserveAnchorItemId;
+
+  /// Where [reserveAnchorItemId] will be pinned, from 0 (viewport top) to 1,
+  /// matching the alignment passed to [ConversationController.scrollToItem].
+  /// The reserve is capped at the space that position needs.
+  final double reserveAnchorAlignment;
 
   ConversationViewport({
     super.key,
@@ -46,7 +68,11 @@ class ConversationViewport extends StatefulWidget {
     this.theme = const ConversationThemeData(),
     this.actions,
     this.onNearBottomChanged,
+    this.anchorItemId,
+    this.onAnchorBelowViewportChanged,
     this.reserveTrailingViewport = false,
+    this.reserveAnchorItemId,
+    this.reserveAnchorAlignment = 0,
   }) : assert(bottomInset >= 0),
        assert(
          _hasUniqueIds(items),
@@ -68,8 +94,40 @@ class _ConversationViewportState extends State<ConversationViewport> {
   final Object _controllerAttachment = Object();
   bool _nearBottom = false;
   bool _hasPublishedNearBottom = false;
+  bool? _publishedAnchorBelow;
   bool _hasAppliedInitialPosition = false;
   bool _hasScheduledNearBottomUpdate = false;
+  bool _hasScheduledReserveUpdate = false;
+
+  /// Set when the streaming item finishes while a reserve is held, so the
+  /// space is released even though the app still passes the reserve flag.
+  bool _reserveReleasedByStreamEnd = false;
+
+  /// Without a streaming item there is no end-of-stream signal, so a reply
+  /// that arrives whole (a new assistant item after the pinned one) ends the
+  /// reserve itself. A newly sent user item does not.
+  bool _nonStreamedReplyArrived(ConversationViewport oldWidget) {
+    if (!widget.reserveTrailingViewport ||
+        widget.streamingItemId != null ||
+        oldWidget.streamingItemId != null ||
+        widget.items.length <= oldWidget.items.length ||
+        widget.items.isEmpty) {
+      return false;
+    }
+    return widget.items.last.role == ConversationRole.assistant;
+  }
+
+  bool get _reserveActive =>
+      widget.reserveTrailingViewport && !_reserveReleasedByStreamEnd;
+
+  /// Scroll offset of [ConversationViewport.reserveAnchorItemId], measured
+  /// after layout; null until known (a full viewport is reserved meanwhile).
+  /// The reserve itself is sized in layout from this, so it tracks the
+  /// transcript end and viewport height within the same frame.
+  double? _pinOffset;
+
+  /// The extent the reserve laid out last, to find the transcript end.
+  double _renderedReserve = 0;
   double _previousKeyboardInset = 0;
   int _scrollGeneration = 0;
 
@@ -79,6 +137,11 @@ class _ConversationViewportState extends State<ConversationViewport> {
   /// inset from the body's MediaQuery), what was at the bottom stays there.
   double? _lastViewportDimension;
   bool _atBottomBeforeResize = false;
+
+  /// Set the moment the user scrolls toward the start, which stops every
+  /// automatic follow of the bottom until they scroll back to the end or
+  /// something asks explicitly to scroll to the bottom.
+  bool _detached = false;
 
   @override
   void initState() {
@@ -100,6 +163,20 @@ class _ConversationViewportState extends State<ConversationViewport> {
       _attachController(widget.controller);
     }
 
+    if (!oldWidget.reserveTrailingViewport && widget.reserveTrailingViewport ||
+        (oldWidget.streamingItemId == null && widget.streamingItemId != null)) {
+      _reserveReleasedByStreamEnd = false;
+    } else if (widget.behavior.releaseReserveWhenStreamEnds &&
+        ((oldWidget.streamingItemId != null &&
+                widget.streamingItemId == null) ||
+            _nonStreamedReplyArrived(oldWidget))) {
+      _reserveReleasedByStreamEnd = true;
+    }
+    if (!oldWidget.reserveTrailingViewport && widget.reserveTrailingViewport ||
+        oldWidget.reserveAnchorItemId != widget.reserveAnchorItemId) {
+      _pinOffset = null;
+    }
+    _scheduleReserveUpdate();
     final itemsChanged = !_sameItemIds(oldWidget.items, widget.items);
     final streamingChanged =
         oldWidget.streamingItemId != widget.streamingItemId ||
@@ -114,8 +191,9 @@ class _ConversationViewportState extends State<ConversationViewport> {
       });
     }
     if (wasNearBottom &&
-        !widget.reserveTrailingViewport &&
-        (bottomInsetChanged ||
+        !_detached &&
+        !_reserveActive &&
+        ((bottomInsetChanged && widget.behavior.followBottomOnInsetChange) ||
             (streamingChanged &&
                 widget.streamingItemId != null &&
                 widget.behavior.followStreamingWhenNearBottom) ||
@@ -123,7 +201,9 @@ class _ConversationViewportState extends State<ConversationViewport> {
                 widget.streamingItemId != null &&
                 widget.behavior.followStreamingWhenNearBottom))) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _nearBottom) unawaited(_scrollToBottom(false));
+        if (mounted && _nearBottom && !_detached) {
+          unawaited(_scrollToBottom(false));
+        }
       });
     }
     _scheduleNearBottomUpdate();
@@ -154,10 +234,13 @@ class _ConversationViewportState extends State<ConversationViewport> {
     final inset = MediaQuery.viewInsetsOf(context).bottom;
     if (inset > _previousKeyboardInset &&
         _nearBottom &&
-        !widget.reserveTrailingViewport &&
+        !_detached &&
+        !_reserveActive &&
         widget.behavior.keepBottomOnKeyboardOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _nearBottom) unawaited(_scrollToBottom(false));
+        if (mounted && _nearBottom && !_detached) {
+          unawaited(_scrollToBottom(false));
+        }
       });
     }
     _previousKeyboardInset = inset;
@@ -211,6 +294,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
   Future<bool> _scrollToBottom(bool animated) async {
     if (!mounted || !_scrollController.hasClients) return false;
     final generation = ++_scrollGeneration;
+    _detached = false;
     if (widget.items.isEmpty) {
       if (!animated) _scrollController.jumpTo(0);
       return true;
@@ -252,12 +336,12 @@ class _ConversationViewportState extends State<ConversationViewport> {
 
   /// Aligns the trailing inset row to the viewport end. Without reserved
   /// space, leading alignment simply clamps to the maximum scroll extent.
-  double get _bottomAlignment => widget.reserveTrailingViewport ? 1 : 0;
+  double get _bottomAlignment => _reserveActive ? 1 : 0;
 
   /// With reserved space, reveals the inset row plus the list's own bottom
   /// padding, which [_bottomAlignment] would otherwise leave below the fold.
   Rect? get _bottomRect {
-    if (!widget.reserveTrailingViewport) return null;
+    if (!_reserveActive) return null;
     final padding = widget.theme.viewportPadding.resolve(
       Directionality.of(context),
     );
@@ -267,11 +351,51 @@ class _ConversationViewportState extends State<ConversationViewport> {
   /// The offset that shows the end of the transcript at the viewport bottom.
   double get _transcriptEndOffset {
     final position = _scrollController.position;
-    if (!widget.reserveTrailingViewport) return position.maxScrollExtent;
-    return (position.maxScrollExtent - position.viewportDimension).clamp(
+    // The reserve sits after the transcript, so the end is the maximum
+    // minus whatever is currently reserved.
+    return (position.maxScrollExtent - _renderedReserve).clamp(
       position.minScrollExtent,
       position.maxScrollExtent,
     );
+  }
+
+  void _scheduleReserveUpdate() {
+    if (!_reserveActive || _hasScheduledReserveUpdate) return;
+    _hasScheduledReserveUpdate = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _hasScheduledReserveUpdate = false;
+      if (mounted) _updateReserve();
+    });
+  }
+
+  /// Measures where the anchor sits, which only changes when the content
+  /// above it does (not while a reply streams in below).
+  void _updateReserve() {
+    final anchorId = widget.reserveAnchorItemId;
+    if (!_reserveActive ||
+        anchorId == null ||
+        !_scrollController.hasClients ||
+        !_listController.isAttached) {
+      return;
+    }
+    final index = widget.items.indexWhere((item) => item.id == anchorId);
+    if (index < 0 || index >= _listController.numberOfItems) return;
+    // Sum the extents above the anchor rather than asking the list for the
+    // offset to reveal it: that call expects a jump to follow and leaves an
+    // estimate behind, which the list later "corrects" toward, clamping
+    // against an extent that ignores the reserve and moving the pin.
+    final padding = widget.theme.viewportPadding.resolve(
+      Directionality.of(context),
+    );
+    var anchorTop = padding.top;
+    for (var i = 0; i < index; i++) {
+      anchorTop += _listController.extentForIndex(i).$1;
+    }
+    if (!anchorTop.isFinite) return;
+    final current = _pinOffset;
+    if (current == null || (anchorTop - current).abs() > 0.5) {
+      setState(() => _pinOffset = anchorTop);
+    }
   }
 
   Future<bool> _scrollToTop(bool animated) async {
@@ -328,12 +452,61 @@ class _ConversationViewportState extends State<ConversationViewport> {
 
   void _updateNearBottom() {
     if (!_scrollController.hasClients) return;
+    if (_detached && _reachedEndAgain()) _detached = false;
+    _updateAnchorBelow();
     final isNear = _isNearBottom(widget.behavior.nearBottomThreshold);
     if (_hasPublishedNearBottom && isNear == _nearBottom) return;
     _nearBottom = isNear;
     _hasPublishedNearBottom = true;
     widget.controller.setNearBottom(isNear);
     widget.onNearBottomChanged?.call(isNear);
+  }
+
+  void _updateAnchorBelow() {
+    final callback = widget.onAnchorBelowViewportChanged;
+    if (callback == null || !_scrollController.hasClients) return;
+    final below = _isAnchorBelowViewport();
+    if (below == _publishedAnchorBelow) return;
+    _publishedAnchorBelow = below;
+    callback(below);
+  }
+
+  bool _isAnchorBelowViewport() {
+    final index = widget.items.indexWhere(
+      (item) => item.id == widget.anchorItemId,
+    );
+    if (index < 0 || !_listController.isAttached) {
+      return !_isNearBottom(null);
+    }
+    final visible = _listController.visibleRange;
+    if (visible == null) return !_isNearBottom(null);
+    return index > visible.$2;
+  }
+
+  /// Back at the end: within the near-bottom threshold while the user is
+  /// scrolling toward it, or flush with it once they have stopped.
+  bool _reachedEndAgain() {
+    final scrollingToEnd =
+        _scrollController.position.userScrollDirection ==
+        ScrollDirection.forward;
+    return _isNearBottom(scrollingToEnd ? null : 2);
+  }
+
+  bool _onScrollNotification(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    final towardStart =
+        (notification is ScrollUpdateNotification &&
+            notification.dragDetails != null &&
+            (notification.scrollDelta ?? 0) < 0) ||
+        (notification is UserScrollNotification &&
+            notification.direction == ScrollDirection.reverse);
+    if (towardStart && !_detached) {
+      _detached = true;
+      _scrollGeneration++;
+    }
+    return false;
   }
 
   void _scheduleNearBottomUpdate() {
@@ -349,12 +522,15 @@ class _ConversationViewportState extends State<ConversationViewport> {
 
   bool _onScrollMetrics(ScrollMetricsNotification notification) {
     if (notification.depth != 0) return false;
+    _scheduleReserveUpdate();
     final viewport = notification.metrics.viewportDimension;
     final previous = _lastViewportDimension;
     _lastViewportDimension = viewport;
     if (previous != null &&
         viewport < previous &&
         _atBottomBeforeResize &&
+        !_detached &&
+        !_reserveActive &&
         widget.behavior.keepBottomOnKeyboardOpen &&
         _scrollController.hasClients) {
       final position = _scrollController.position;
@@ -385,13 +561,17 @@ class _ConversationViewportState extends State<ConversationViewport> {
       return widget.builders.emptyBuilder?.call(context) ??
           const Center(child: Text('No messages yet'));
     }
-    return NotificationListener<ScrollMetricsNotification>(
-      onNotification: _onScrollMetrics,
-      child: _scrollView(),
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onScrollNotification,
+      child: NotificationListener<ScrollMetricsNotification>(
+        onNotification: _onScrollMetrics,
+        child: _scrollView(),
+      ),
     );
   }
 
   Widget _scrollView() {
+    final reserve = _reserveActive;
     return CustomScrollView(
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
@@ -432,12 +612,24 @@ class _ConversationViewportState extends State<ConversationViewport> {
             ),
           ),
         ),
-        if (widget.reserveTrailingViewport)
-          const SliverFillRemaining(
-            key: ValueKey<String>('conversation-reserved-viewport'),
-            hasScrollBody: true,
-            child: SizedBox.shrink(),
+        // Space after the transcript so a pinned item can reach the top. It
+        // is sized in layout to only what that needs, so a growing reply eats
+        // it away without moving anything, and it appears at once but shrinks
+        // over time when released, letting the scroll position settle.
+        TweenAnimationBuilder<double>(
+          key: const ValueKey<String>('conversation-reserved-viewport'),
+          tween: Tween<double>(end: reserve ? 1 : 0),
+          duration: reserve || widget.behavior.reducedMotion
+              ? Duration.zero
+              : widget.behavior.scrollDuration,
+          curve: Curves.easeOutCubic,
+          builder: (context, factor, _) => ReservedTrailingSliver(
+            pinOffset: widget.reserveAnchorItemId == null ? null : _pinOffset,
+            factor: factor,
+            pinAlignment: widget.reserveAnchorAlignment,
+            onExtentChanged: (extent) => _renderedReserve = extent,
           ),
+        ),
       ],
     );
   }

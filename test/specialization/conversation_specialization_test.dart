@@ -78,4 +78,35 @@ void main() {
       expect(cleared, isTrue);
     },
   );
+
+  testWidgets('chat specialization passes the reserve anchor to the viewport', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ChatConversationView(
+            controller: ConversationController(),
+            items: [
+              ConversationItem(
+                id: 'user-1',
+                role: ConversationRole.user,
+                blocks: const [TextBlock('Tighten act two')],
+              ),
+            ],
+            reserveTrailingViewport: true,
+            reserveAnchorItemId: 'user-1',
+            reserveAnchorAlignment: 0.08,
+          ),
+        ),
+      ),
+    );
+
+    final viewport = tester.widget<ConversationViewport>(
+      find.byType(ConversationViewport),
+    );
+    expect(viewport.reserveTrailingViewport, isTrue);
+    expect(viewport.reserveAnchorItemId, 'user-1');
+    expect(viewport.reserveAnchorAlignment, 0.08);
+  });
 }
