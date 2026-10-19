@@ -16,6 +16,11 @@ class ConversationBehavior {
   /// that grows) while the reader is near the end.
   final bool followBottomOnInsetChange;
 
+  /// Releases the reserved trailing space (see
+  /// `ConversationViewport.reserveTrailingViewport`) as soon as the streaming
+  /// item ends, instead of leaving blank space under a short reply.
+  final bool releaseReserveWhenStreamEnds;
+
   final double nearBottomThreshold;
   final Duration scrollDuration;
   final bool reducedMotion;
@@ -25,6 +30,7 @@ class ConversationBehavior {
     this.followStreamingWhenNearBottom = true,
     this.keepBottomOnKeyboardOpen = true,
     this.followBottomOnInsetChange = true,
+    this.releaseReserveWhenStreamEnds = true,
     this.nearBottomThreshold = 80,
     this.scrollDuration = const Duration(milliseconds: 250),
     this.reducedMotion = false,

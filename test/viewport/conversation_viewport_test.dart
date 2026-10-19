@@ -508,6 +508,296 @@ void main() {
       expect(position(tester).pixels, closeTo(before, 0.5));
     });
 
+    testWidgets('anchored reserve is eaten away without moving the pin', (
+      tester,
+    ) async {
+      final controller = ConversationController();
+      List<ConversationItem> transcript(int words) => [
+        ...items(9),
+        ConversationItem(
+          id: 'item-9',
+          role: ConversationRole.user,
+          blocks: const [TextBlock('question')],
+        ),
+        ConversationItem(
+          id: 'reply',
+          role: ConversationRole.assistant,
+          blocks: [TextBlock('reply ${'word ' * words}')],
+        ),
+      ];
+      Widget build(int words) => MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 400,
+            child: ConversationViewport(
+              items: transcript(words),
+              controller: controller,
+              streamingItemId: 'reply',
+              reserveTrailingViewport: true,
+              reserveAnchorItemId: 'item-9',
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(build(1));
+      await tester.pumpAndSettle();
+      await controller.scrollToItem('item-9', animated: false, alignment: 0);
+      await tester.pumpAndSettle();
+      final scroll = position(tester);
+      final pinned = scroll.pixels;
+      final extent = scroll.maxScrollExtent;
+      expect(pinned, greaterThan(0));
+      // Just enough space to pin the question, not a whole extra viewport.
+      expect(extent, closeTo(pinned, 2));
+
+      // A growing reply fills the space: the pin and extent stay put.
+      for (final words in [20, 60]) {
+        await tester.pumpWidget(build(words));
+        await tester.pumpAndSettle();
+        expect(scroll.pixels, closeTo(pinned, 1));
+        expect(scroll.maxScrollExtent, closeTo(pinned, 2));
+      }
+
+      // Once the reply exceeds a screen the reserve is gone entirely.
+      await tester.pumpWidget(build(600));
+      await tester.pumpAndSettle();
+      expect(scroll.pixels, closeTo(pinned, 1));
+      final transcriptOnly = scroll.maxScrollExtent;
+      await tester.pumpWidget(build(1200));
+      await tester.pumpAndSettle();
+      expect(scroll.maxScrollExtent, greaterThan(transcriptOnly));
+    });
+
+    testWidgets('anchored reserve is capped by the pin alignment', (
+      tester,
+    ) async {
+      final controller = ConversationController();
+      List<ConversationItem> transcript(int words) => [
+        ...items(9),
+        ConversationItem(
+          id: 'item-9',
+          role: ConversationRole.user,
+          blocks: const [TextBlock('question')],
+        ),
+        ConversationItem(
+          id: 'reply',
+          role: ConversationRole.assistant,
+          blocks: [TextBlock('reply ${'word ' * words}')],
+        ),
+      ];
+      Widget build(int words) => MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 400,
+            child: ConversationViewport(
+              items: transcript(words),
+              controller: controller,
+              streamingItemId: 'reply',
+              reserveTrailingViewport: true,
+              reserveAnchorItemId: 'item-9',
+              reserveAnchorAlignment: 0.1,
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(build(1));
+      await tester.pumpAndSettle();
+      await controller.scrollToItem('item-9', animated: false, alignment: 0);
+      await tester.pumpAndSettle();
+      final scroll = position(tester);
+      final pinned = scroll.pixels;
+      final extent = scroll.maxScrollExtent;
+      expect(pinned, greaterThan(0));
+      // Just enough space to pin the question, not a whole extra viewport.
+      expect(extent, closeTo(pinned, 2));
+
+      // Pinned at 10% of the viewport: the reserve is capped to match, so the
+      // extent is the pin position and no full screen of blank space exists.
+      expect(scroll.maxScrollExtent, closeTo(pinned, 2));
+      expect(
+        tester.getTopLeft(find.text('question')).dy,
+        closeTo(0.1 * 400 + 12, 2),
+      );
+    });
+
+    testWidgets(
+      'keyboard and composer changes keep the pin in the same frame',
+      (tester) async {
+        final controller = ConversationController();
+        Widget build({required double height, required double inset}) =>
+            MaterialApp(
+              home: Scaffold(
+                body: Align(
+                  alignment: Alignment.topCenter,
+                  child: SizedBox(
+                    height: height,
+                    child: ConversationViewport(
+                      items: [
+                        ...items(9),
+                        ConversationItem(
+                          id: 'item-9',
+                          role: ConversationRole.user,
+                          blocks: const [TextBlock('question')],
+                        ),
+                        ConversationItem(
+                          id: 'reply',
+                          role: ConversationRole.assistant,
+                          blocks: const [TextBlock('short reply')],
+                        ),
+                      ],
+                      controller: controller,
+                      streamingItemId: 'reply',
+                      bottomInset: inset,
+                      reserveTrailingViewport: true,
+                      reserveAnchorItemId: 'item-9',
+                    ),
+                  ),
+                ),
+              ),
+            );
+
+        await tester.pumpWidget(build(height: 400, inset: 0));
+        await tester.pumpAndSettle();
+        await controller.scrollToItem('item-9', animated: false, alignment: 0);
+        await tester.pumpAndSettle();
+        final scroll = position(tester);
+        // Judge by where the question sits on screen: the list is virtualized,
+        // so correcting row estimates may legitimately shift raw offsets.
+        final pinnedTop = tester.getTopLeft(find.text('question')).dy;
+
+        // Each change is checked after one frame, not after settling: a value
+        // measured post-frame would clamp the position for a frame.
+        for (final (height, inset) in [
+          (300.0, 0.0),
+          (400.0, 0.0),
+          (400.0, 90.0),
+          (400.0, 0.0),
+          (250.0, 60.0),
+          (400.0, 60.0),
+          (400.0, 0.0),
+        ]) {
+          await tester.pumpWidget(build(height: height, inset: inset));
+          await tester.pump();
+          expect(
+            tester.getTopLeft(find.text('question')).dy,
+            closeTo(pinnedTop, 1),
+            reason: '$height/$inset',
+          );
+          expect(
+            scroll.pixels,
+            lessThanOrEqualTo(scroll.maxScrollExtent + 0.5),
+          );
+        }
+      },
+    );
+
+    testWidgets('the reserve is released by default when streaming ends', (
+      tester,
+    ) async {
+      final controller = ConversationController();
+      Widget build({
+        required String? streaming,
+        ConversationBehavior behavior = const ConversationBehavior(),
+      }) => MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 300,
+            child: ConversationViewport(
+              items: items(30),
+              controller: controller,
+              streamingItemId: streaming,
+              reserveTrailingViewport: true,
+              behavior: behavior,
+            ),
+          ),
+        ),
+      );
+
+      Future<void> run(ConversationBehavior behavior, bool released) async {
+        await tester.pumpWidget(
+          build(streaming: 'item-29', behavior: behavior),
+        );
+        await tester.pumpAndSettle();
+        final reserved = position(tester).maxScrollExtent;
+        await tester.pumpWidget(build(streaming: null, behavior: behavior));
+        await tester.pumpAndSettle();
+        if (released) {
+          expect(
+            position(tester).maxScrollExtent,
+            lessThan(reserved - position(tester).viewportDimension + 1),
+          );
+        } else {
+          expect(position(tester).maxScrollExtent, closeTo(reserved, 1));
+        }
+      }
+
+      await run(const ConversationBehavior(), true);
+      await run(
+        const ConversationBehavior(releaseReserveWhenStreamEnds: false),
+        false,
+      );
+    });
+
+    testWidgets('a reply that arrives whole releases the reserve', (
+      tester,
+    ) async {
+      final controller = ConversationController();
+      List<ConversationItem> transcript({
+        bool question = false,
+        bool reply = false,
+      }) => [
+        ...items(10),
+        if (question)
+          ConversationItem(
+            id: 'question',
+            role: ConversationRole.user,
+            blocks: const [TextBlock('question')],
+          ),
+        if (reply)
+          ConversationItem(
+            id: 'reply',
+            role: ConversationRole.assistant,
+            blocks: const [TextBlock('reply')],
+          ),
+      ];
+      Widget build(List<ConversationItem> list, {bool reserve = true}) =>
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                height: 300,
+                child: ConversationViewport(
+                  items: list,
+                  controller: controller,
+                  reserveTrailingViewport: reserve,
+                ),
+              ),
+            ),
+          );
+
+      await tester.pumpWidget(build(transcript()));
+      await tester.pumpAndSettle();
+      final scroll = position(tester);
+      final reserved = scroll.maxScrollExtent;
+
+      // A user item is not a reply: the reserve stays.
+      await tester.pumpWidget(build(transcript(question: true)));
+      await tester.pumpAndSettle();
+      expect(scroll.maxScrollExtent, greaterThanOrEqualTo(reserved - 1));
+
+      // The assistant item arriving ends it.
+      await tester.pumpWidget(build(transcript(question: true, reply: true)));
+      await tester.pumpAndSettle();
+      final afterReply = scroll.maxScrollExtent;
+      // Equal to the same transcript with no reserve at all.
+      await tester.pumpWidget(
+        build(transcript(question: true, reply: true), reserve: false),
+      );
+      await tester.pumpAndSettle();
+      expect(afterReply, closeTo(scroll.maxScrollExtent, 1));
+    });
+
     testWidgets('releasing the space removes it', (tester) async {
       final controller = ConversationController();
       await tester.pumpWidget(
