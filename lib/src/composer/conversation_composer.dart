@@ -3,6 +3,34 @@ import 'package:flutter/services.dart';
 
 enum ComposerMode { compose, edit, busy, blocked, disabled }
 
+/// What the composer's action button does at the moment.
+enum ComposerActionKind { send, saveEdit, stop }
+
+/// The composer's action button as an app draws it: what it does, the
+/// tooltip that says so, and the callback, which is null while there is
+/// nothing it can do (an empty message, or a blocked composer).
+@immutable
+class ComposerAction {
+  final ComposerActionKind kind;
+  final String tooltip;
+  final VoidCallback? onPressed;
+
+  /// The button sits inside the field, at its trailing end, rather than
+  /// beside it, so it should be small enough to stay within the border.
+  final bool insideField;
+
+  const ComposerAction({
+    required this.kind,
+    required this.tooltip,
+    required this.onPressed,
+    required this.insideField,
+  });
+}
+
+/// Draws the composer's action button in the app's own style.
+typedef ComposerActionBuilder =
+    Widget Function(BuildContext context, ComposerAction action);
+
 class ConversationComposer extends StatefulWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
@@ -25,6 +53,11 @@ class ConversationComposer extends StatefulWidget {
   final bool submitOnEnter;
   final bool submitInsideField;
 
+  /// Draws the send, save and stop button in place of the default
+  /// [IconButton], so it can match the app's other buttons. The composer
+  /// still decides what the button does and when it can be pressed.
+  final ComposerActionBuilder? actionBuilder;
+
   const ConversationComposer({
     super.key,
     required this.controller,
@@ -42,6 +75,7 @@ class ConversationComposer extends StatefulWidget {
     this.submitOnShiftEnter = true,
     this.submitOnEnter = false,
     this.submitInsideField = false,
+    this.actionBuilder,
   });
 
   @override
@@ -112,26 +146,59 @@ class _ConversationComposerState extends State<ConversationComposer> {
     return KeyEventResult.ignored;
   }
 
-  Widget _actionButton(bool isBusy) {
+  /// Inside the field the button is small enough that its hover and press
+  /// circle stays within the field's border instead of overlapping it.
+  ButtonStyle? _insideStyle() {
+    if (!widget.submitInsideField) return null;
+    return const ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size(32, 32)),
+      fixedSize: WidgetStatePropertyAll(Size(32, 32)),
+      padding: WidgetStatePropertyAll(EdgeInsets.zero),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+  }
+
+  ComposerAction _action(bool isBusy) {
     if (isBusy) {
-      return IconButton(
-        key: const Key('conversation-composer-cancel'),
+      return ComposerAction(
+        kind: ComposerActionKind.stop,
         tooltip: 'Stop generation',
         onPressed: widget.onCancel,
-        icon: const Icon(Icons.stop),
+        insideField: widget.submitInsideField,
       );
     }
-    final canSubmit = _canSubmit;
-    return IconButton(
-      key: const Key('conversation-composer-submit'),
-      tooltip: widget.mode == ComposerMode.edit ? 'Save edit' : 'Send message',
-      onPressed: canSubmit ? _submit : null,
-      style: IconButton.styleFrom(
-        disabledForegroundColor: Theme.of(
-          context,
-        ).colorScheme.onSurface.withValues(alpha: 0.38),
+    final edit = widget.mode == ComposerMode.edit;
+    return ComposerAction(
+      kind: edit ? ComposerActionKind.saveEdit : ComposerActionKind.send,
+      tooltip: edit ? 'Save edit' : 'Send message',
+      onPressed: _canSubmit ? _submit : null,
+      insideField: widget.submitInsideField,
+    );
+  }
+
+  Widget _defaultButton(ComposerAction action) => IconButton(
+    tooltip: action.tooltip,
+    onPressed: action.onPressed,
+    style: _insideStyle(),
+    icon: Icon(switch (action.kind) {
+      ComposerActionKind.send => Icons.send,
+      ComposerActionKind.saveEdit => Icons.check,
+      ComposerActionKind.stop => Icons.stop,
+    }),
+  );
+
+  Widget _actionButton(bool isBusy) {
+    final action = _action(isBusy);
+    // The keys stay on the button whoever draws it, so tests and apps can
+    // find it the same way.
+    return KeyedSubtree(
+      key: Key(
+        isBusy
+            ? 'conversation-composer-cancel'
+            : 'conversation-composer-submit',
       ),
-      icon: Icon(widget.mode == ComposerMode.edit ? Icons.check : Icons.send),
+      child:
+          widget.actionBuilder?.call(context, action) ?? _defaultButton(action),
     );
   }
 
@@ -177,7 +244,13 @@ class _ConversationComposerState extends State<ConversationComposer> {
                       hintText: effectiveHint,
                       border: const OutlineInputBorder(),
                       suffixIcon: widget.submitInsideField
-                          ? _actionButton(isBusy)
+                          ? Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: _actionButton(isBusy),
+                            )
+                          : null,
+                      suffixIconConstraints: widget.submitInsideField
+                          ? const BoxConstraints(minWidth: 32, minHeight: 32)
                           : null,
                     ),
                   ),

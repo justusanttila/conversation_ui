@@ -25,6 +25,9 @@ class ChatComposerConfig {
   /// See [ConversationComposer.submitOnEnter].
   final bool submitOnEnter;
 
+  /// See [ConversationComposer.actionBuilder].
+  final ComposerActionBuilder? actionBuilder;
+
   const ChatComposerConfig({
     required this.textController,
     required this.focusNode,
@@ -38,6 +41,7 @@ class ChatComposerConfig {
     this.above,
     this.submitInsideField = false,
     this.submitOnEnter = false,
+    this.actionBuilder,
   });
 }
 
@@ -118,6 +122,7 @@ class ChatConversationView extends StatelessWidget {
                 above: composer.above,
                 submitInsideField: composer.submitInsideField,
                 submitOnEnter: composer.submitOnEnter,
+                actionBuilder: composer.actionBuilder,
               ),
           ],
         );

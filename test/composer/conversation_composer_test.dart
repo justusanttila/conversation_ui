@@ -1,5 +1,6 @@
 import 'package:conversation_ui/conversation_ui.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -26,7 +27,10 @@ void main() {
     expect(
       tester
           .widget<IconButton>(
-            find.byKey(const Key('conversation-composer-submit')),
+            find.descendant(
+              of: find.byKey(const Key('conversation-composer-submit')),
+              matching: find.byType(IconButton),
+            ),
           )
           .onPressed,
       isNull,
@@ -54,7 +58,10 @@ void main() {
     expect(
       tester
           .widget<IconButton>(
-            find.byKey(const Key('conversation-composer-submit')),
+            find.descendant(
+              of: find.byKey(const Key('conversation-composer-submit')),
+              matching: find.byType(IconButton),
+            ),
           )
           .onPressed,
       isNull,
@@ -158,5 +165,144 @@ void main() {
       await shiftEnter(tester);
       expect(sent, ['hello']);
     });
+  });
+
+  testWidgets('a button inside the field stays clear of its border', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          iconButtonTheme: IconButtonThemeData(
+            style: ButtonStyle(
+              minimumSize: const WidgetStatePropertyAll(Size(40, 40)),
+            ),
+          ),
+        ),
+        home: Scaffold(
+          body: ConversationComposer(
+            controller: TextEditingController(text: 'hi'),
+            focusNode: FocusNode(),
+            mode: ComposerMode.compose,
+            submitInsideField: true,
+            onSubmit: (_) {},
+          ),
+        ),
+      ),
+    );
+
+    final field = tester.getRect(
+      find.byKey(const Key('conversation-composer-field')),
+    );
+    final button = tester.getRect(
+      find.byKey(const Key('conversation-composer-submit')),
+    );
+    expect(field.contains(button.topLeft), isTrue);
+    expect(button.height, lessThanOrEqualTo(32));
+    expect(field.top + 4, lessThanOrEqualTo(button.top));
+    expect(field.bottom - 4, greaterThanOrEqualTo(button.bottom));
+    expect(field.right - 4, greaterThanOrEqualTo(button.right));
+  });
+
+  testWidgets('a button inside the field still shows its hover', (
+    tester,
+  ) async {
+    const hover = Color(0xFF123456);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          iconButtonTheme: IconButtonThemeData(
+            style: ButtonStyle(
+              shape: WidgetStatePropertyAll(
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+              ),
+              overlayColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.hovered) ? hover : null,
+              ),
+            ),
+          ),
+        ),
+        home: Scaffold(
+          body: ConversationComposer(
+            controller: TextEditingController(text: 'hi'),
+            focusNode: FocusNode(),
+            mode: ComposerMode.compose,
+            submitInsideField: true,
+            onSubmit: (_) {},
+          ),
+        ),
+      ),
+    );
+    final button = find.byKey(const Key('conversation-composer-submit'));
+    final material = find.descendant(
+      of: button,
+      matching: find.byType(Material),
+    );
+    final box = tester.renderObject<RenderBox>(material);
+    expect(
+      box,
+      isNot(
+        paints..rect(rect: const Rect.fromLTWH(0, 0, 32, 32), color: hover),
+      ),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(button));
+    await tester.pumpAndSettle();
+    expect(
+      box,
+      paints..rect(rect: const Rect.fromLTWH(0, 0, 32, 32), color: hover),
+    );
+  });
+
+  testWidgets('an app draws the action button and the composer drives it', (
+    tester,
+  ) async {
+    final text = TextEditingController();
+    final sent = <String>[];
+    var cancelled = false;
+    final actions = <ComposerAction>[];
+    Widget composer(ComposerMode mode) => MaterialApp(
+      home: Scaffold(
+        body: ConversationComposer(
+          controller: text,
+          focusNode: FocusNode(),
+          mode: mode,
+          submitInsideField: true,
+          onSubmit: sent.add,
+          onCancel: () => cancelled = true,
+          actionBuilder: (context, action) {
+            actions.add(action);
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: action.onPressed,
+              child: const SizedBox.square(dimension: 24),
+            );
+          },
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(composer(ComposerMode.compose));
+    expect(find.byType(IconButton), findsNothing);
+    expect(actions.last.kind, ComposerActionKind.send);
+    expect(actions.last.onPressed, isNull);
+    expect(actions.last.insideField, isTrue);
+
+    await tester.enterText(
+      find.byKey(const Key('conversation-composer-field')),
+      'hello',
+    );
+    await tester.pump();
+    expect(actions.last.tooltip, 'Send message');
+    await tester.tap(find.byKey(const Key('conversation-composer-submit')));
+    expect(sent, ['hello']);
+
+    await tester.pumpWidget(composer(ComposerMode.edit));
+    expect(actions.last.kind, ComposerActionKind.saveEdit);
+
+    await tester.pumpWidget(composer(ComposerMode.busy));
+    expect(actions.last.kind, ComposerActionKind.stop);
+    await tester.tap(find.byKey(const Key('conversation-composer-cancel')));
+    expect(cancelled, isTrue);
   });
 }
