@@ -35,4 +35,21 @@ void main() {
     expect(find.text('plain'), findsOneWidget);
     expect(find.text('custom: 1'), findsOneWidget);
   });
+
+  testWidgets('a tapped link in Markdown reaches onTapLink', (tester) async {
+    final taps = <String?>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MarkdownBlockView(
+            source: 'See [the rooftop](app:s3b2).',
+            selectable: false,
+            onTapLink: (text, href, title) => taps.add(href),
+          ),
+        ),
+      ),
+    );
+    await tester.tapOnText(find.textRange.ofSubstring('the rooftop'));
+    expect(taps, ['app:s3b2']);
+  });
 }

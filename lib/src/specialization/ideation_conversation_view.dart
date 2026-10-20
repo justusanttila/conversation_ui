@@ -62,6 +62,8 @@ class IdeationConversationView extends StatelessWidget {
               trailing: configuredComposer.trailing ?? clearAction,
               above: configuredComposer.above,
               submitInsideField: configuredComposer.submitInsideField,
+              submitOnEnter: configuredComposer.submitOnEnter,
+              actionBuilder: configuredComposer.actionBuilder,
             ),
     );
   }

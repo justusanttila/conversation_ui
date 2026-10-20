@@ -8,12 +8,17 @@ class MarkdownBlockView extends StatelessWidget {
   final markdown.ExtensionSet? extensionSet;
   final bool selectable;
 
+  /// Called with a link's text, href and title when it is tapped. Without
+  /// it, links are set as links but do nothing.
+  final MarkdownTapLinkCallback? onTapLink;
+
   const MarkdownBlockView({
     super.key,
     required this.source,
     this.styleSheet,
     this.extensionSet,
     this.selectable = true,
+    this.onTapLink,
   });
 
   @override
@@ -32,6 +37,7 @@ class MarkdownBlockView extends StatelessWidget {
           ? sheet
           : sheet.copyWith(tableColumnWidth: const IntrinsicColumnWidth()),
       extensionSet: extensionSet,
+      onTapLink: onTapLink,
     );
   }
 }
