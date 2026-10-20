@@ -17,6 +17,12 @@ class ConversationComposer extends StatefulWidget {
   final ValueChanged<String>? onChanged;
   final VoidCallback? onHeightChanged;
   final bool submitOnShiftEnter;
+
+  /// Enter on a hardware keyboard sends, and Shift+Enter starts a new line,
+  /// as most chat apps do. Without it Enter starts a new line (and, with
+  /// [submitOnShiftEnter], Shift+Enter sends). A soft keyboard's Enter always
+  /// starts a new line; its send is the button.
+  final bool submitOnEnter;
   final bool submitInsideField;
 
   const ConversationComposer({
@@ -34,6 +40,7 @@ class ConversationComposer extends StatefulWidget {
     this.onChanged,
     this.onHeightChanged,
     this.submitOnShiftEnter = true,
+    this.submitOnEnter = false,
     this.submitInsideField = false,
   });
 
@@ -76,6 +83,33 @@ class _ConversationComposerState extends State<ConversationComposer> {
   void _submit() {
     if (!_canSubmit) return;
     widget.onSubmit!(widget.controller.text.trim());
+  }
+
+  KeyEventResult _onKey(KeyEvent event) {
+    if (event is KeyUpEvent ||
+        (event.logicalKey != LogicalKeyboardKey.enter &&
+            event.logicalKey != LogicalKeyboardKey.numpadEnter)) {
+      return KeyEventResult.ignored;
+    }
+    // Enter while an input method is composing a word confirms the word.
+    if (widget.controller.value.composing.isValid) {
+      return KeyEventResult.ignored;
+    }
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    if (widget.submitOnEnter) {
+      if (shift) return KeyEventResult.ignored;
+      // A held Enter, or one with nothing to send, adds no stray lines.
+      if (event is KeyDownEvent) _submit();
+      return KeyEventResult.handled;
+    }
+    if (event is KeyDownEvent &&
+        shift &&
+        widget.submitOnShiftEnter &&
+        _canSubmit) {
+      _submit();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   Widget _actionButton(bool isBusy) {
@@ -125,17 +159,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
               ],
               Expanded(
                 child: Focus(
-                  onKeyEvent: (_, event) {
-                    if (event is KeyDownEvent &&
-                        event.logicalKey == LogicalKeyboardKey.enter &&
-                        widget.submitOnShiftEnter &&
-                        HardwareKeyboard.instance.isShiftPressed &&
-                        _canSubmit) {
-                      _submit();
-                      return KeyEventResult.handled;
-                    }
-                    return KeyEventResult.ignored;
-                  },
+                  onKeyEvent: (_, event) => _onKey(event),
                   child: TextField(
                     key: const Key('conversation-composer-field'),
                     controller: widget.controller,

@@ -1,5 +1,6 @@
 import 'package:conversation_ui/conversation_ui.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -90,5 +91,72 @@ void main() {
           .maxLines,
       10,
     );
+  });
+
+  group('keyboard sending', () {
+    Future<List<String>> pumpComposer(
+      WidgetTester tester, {
+      required bool submitOnEnter,
+    }) async {
+      final sent = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ConversationComposer(
+              controller: TextEditingController(),
+              focusNode: FocusNode(),
+              submitOnEnter: submitOnEnter,
+              onSubmit: sent.add,
+            ),
+          ),
+        ),
+      );
+      await tester.enterText(
+        find.byKey(const Key('conversation-composer-field')),
+        'hello',
+      );
+      await tester.pump();
+      return sent;
+    }
+
+    Future<void> shiftEnter(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    }
+
+    testWidgets('with submitOnEnter, Enter sends and Shift+Enter does not', (
+      tester,
+    ) async {
+      final sent = await pumpComposer(tester, submitOnEnter: true);
+      await shiftEnter(tester);
+      expect(sent, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(sent, ['hello']);
+    });
+
+    testWidgets('with submitOnEnter, Enter does not send a word being '
+        'composed', (tester) async {
+      final sent = await pumpComposer(tester, submitOnEnter: true);
+      final field = tester.widget<TextField>(
+        find.byKey(const Key('conversation-composer-field')),
+      );
+      field.controller!.value = const TextEditingValue(
+        text: 'hello',
+        composing: TextRange(start: 0, end: 5),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(sent, isEmpty);
+    });
+
+    testWidgets('by default, Shift+Enter sends and Enter does not', (
+      tester,
+    ) async {
+      final sent = await pumpComposer(tester, submitOnEnter: false);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(sent, isEmpty);
+      await shiftEnter(tester);
+      expect(sent, ['hello']);
+    });
   });
 }
