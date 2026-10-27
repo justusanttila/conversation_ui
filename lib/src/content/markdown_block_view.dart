@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as markdown;
 
+import 'markdown_math.dart';
+
 class MarkdownBlockView extends StatelessWidget {
   final String source;
   final MarkdownStyleSheet? styleSheet;
@@ -12,6 +14,10 @@ class MarkdownBlockView extends StatelessWidget {
   /// it, links are set as links but do nothing.
   final MarkdownTapLinkCallback? onTapLink;
 
+  /// Whether math such as `$\rightarrow$` shows as the characters it stands
+  /// for ([withMathAsText]) rather than as written.
+  final bool mathAsText;
+
   const MarkdownBlockView({
     super.key,
     required this.source,
@@ -19,6 +25,7 @@ class MarkdownBlockView extends StatelessWidget {
     this.extensionSet,
     this.selectable = true,
     this.onTapLink,
+    this.mathAsText = true,
   });
 
   @override
@@ -31,7 +38,7 @@ class MarkdownBlockView extends StatelessWidget {
     final scrolling =
         width is FixedColumnWidth || width is IntrinsicColumnWidth;
     return MarkdownBody(
-      data: source,
+      data: mathAsText ? withMathAsText(source) : source,
       selectable: selectable,
       styleSheet: scrolling
           ? sheet

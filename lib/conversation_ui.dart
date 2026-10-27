@@ -6,6 +6,7 @@ export 'src/configuration/conversation_builders.dart';
 export 'src/configuration/conversation_capabilities.dart';
 export 'src/content/conversation_card.dart';
 export 'src/content/markdown_block_view.dart';
+export 'src/content/markdown_math.dart';
 export 'src/content/status_block_view.dart';
 export 'src/content/streaming_content_fade.dart';
 export 'src/content/text_block_view.dart';
