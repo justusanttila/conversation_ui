@@ -121,7 +121,8 @@ class _ConversationViewportState extends State<ConversationViewport> {
       widget.reserveTrailingViewport && !_reserveReleasedByStreamEnd;
 
   /// Whether reserved space is left below the pinned item, which then stays
-  /// where it is pinned when the viewport gets shorter.
+  /// where it is pinned when the viewport gets shorter. Once a reply has
+  /// eaten the space, a reader at its end sees it pushed up as without one.
   bool get _reserveHoldsSpace => _reserveActive && _renderedReserve > 0.5;
 
   /// Scroll offset of [ConversationViewport.reserveAnchorItemId], measured
@@ -135,11 +136,12 @@ class _ConversationViewportState extends State<ConversationViewport> {
   double _previousKeyboardInset = 0;
   int _scrollGeneration = 0;
 
-  /// The viewport's height at the last metrics change: when the viewport
+  /// The viewport's height at the last metrics change, and whether the
+  /// transcript end was in view as of the last scroll: when the viewport
   /// gets shorter (a keyboard opening under a Scaffold, which removes its
-  /// inset from the body's MediaQuery), the text pushes up, so what was at
-  /// the bottom stays in view, wherever the reader is in the transcript.
+  /// inset from the body's MediaQuery), what was at the bottom stays there.
   double? _lastViewportDimension;
+  bool _atBottomBeforeResize = false;
 
   /// Set the moment the user scrolls toward the start, which stops every
   /// automatic follow of the bottom until they scroll back to the end or
@@ -149,7 +151,9 @@ class _ConversationViewportState extends State<ConversationViewport> {
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_updateNearBottom);
+    _scrollController
+      ..addListener(_updateNearBottom)
+      ..addListener(_trackBottomForResize);
     _attachController(widget.controller);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_applyInitialPosition());
@@ -264,6 +268,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
     widget.controller.detach(owner: _controllerAttachment);
     _scrollController
       ..removeListener(_updateNearBottom)
+      ..removeListener(_trackBottomForResize)
       ..dispose();
     super.dispose();
   }
@@ -486,9 +491,10 @@ class _ConversationViewportState extends State<ConversationViewport> {
   /// Back at the end: within the near-bottom threshold while the user is
   /// scrolling toward it, or flush with it once they have stopped.
   bool _reachedEndAgain() {
+    // Flutter's "reverse" is toward the end: the content moves up.
     final scrollingToEnd =
         _scrollController.position.userScrollDirection ==
-        ScrollDirection.forward;
+        ScrollDirection.reverse;
     return _isNearBottom(scrollingToEnd ? null : 2);
   }
 
@@ -501,7 +507,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
             notification.dragDetails != null &&
             (notification.scrollDelta ?? 0) < 0) ||
         (notification is UserScrollNotification &&
-            notification.direction == ScrollDirection.reverse);
+            notification.direction == ScrollDirection.forward);
     if (towardStart && !_detached) {
       _detached = true;
       _scrollGeneration++;
@@ -518,6 +524,8 @@ class _ConversationViewportState extends State<ConversationViewport> {
     });
   }
 
+  void _trackBottomForResize() => _atBottomBeforeResize = _isNearBottom(null);
+
   bool _onScrollMetrics(ScrollMetricsNotification notification) {
     if (notification.depth != 0) return false;
     _scheduleReserveUpdate();
@@ -526,6 +534,8 @@ class _ConversationViewportState extends State<ConversationViewport> {
     _lastViewportDimension = viewport;
     if (previous != null &&
         viewport < previous &&
+        _atBottomBeforeResize &&
+        !_detached &&
         !_reserveHoldsSpace &&
         widget.behavior.keepBottomOnKeyboardOpen &&
         _scrollController.hasClients) {
@@ -536,6 +546,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
       );
       if (target != position.pixels) _scrollController.jumpTo(target);
     }
+    if (_scrollController.hasClients) _trackBottomForResize();
     return false;
   }
 

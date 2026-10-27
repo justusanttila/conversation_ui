@@ -80,51 +80,73 @@ void main() {
     expect(find.text('message 39'), findsOneWidget);
   });
 
-  testWidgets('a shorter viewport pushes up the text a reader scrolled to', (
-    tester,
-  ) async {
+  group('a shorter viewport', () {
     final below = ValueNotifier<double>(0);
-    addTearDown(below.dispose);
-    final controller = ConversationController();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: ValueListenableBuilder<double>(
-            valueListenable: below,
-            builder: (context, height, _) => Column(
-              children: [
-                Expanded(
-                  child: ConversationViewport(
-                    items: items(40),
-                    controller: controller,
+    tearDownAll(below.dispose);
+
+    Future<ScrollPosition> pump(WidgetTester tester) async {
+      below.value = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ValueListenableBuilder<double>(
+              valueListenable: below,
+              builder: (context, height, _) => Column(
+                children: [
+                  Expanded(
+                    child: ConversationViewport(
+                      items: items(40),
+                      controller: ConversationController(),
+                    ),
                   ),
-                ),
-                SizedBox(height: height),
-              ],
+                  SizedBox(height: height),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    // The reader scrolls back some way, away from the end.
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, 300));
-    await tester.pumpAndSettle();
-    final viewport = tester.getRect(find.byType(CustomScrollView));
-    final bottomText = find.text('message 30');
-    expect(tester.getRect(bottomText).bottom, lessThan(viewport.bottom));
-    final gap = viewport.bottom - tester.getRect(bottomText).bottom;
-
-    for (final height in [80.0, 160.0, 240.0]) {
-      below.value = height;
-      await tester.pump();
-      await tester.pump();
+      );
+      await tester.pumpAndSettle();
+      return tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
     }
-    final shorter = tester.getRect(find.byType(CustomScrollView));
-    expect(
-      shorter.bottom - tester.getRect(bottomText).bottom,
-      closeTo(gap, 0.5),
-    );
+
+    Future<void> keyboard(WidgetTester tester) async {
+      for (final height in [80.0, 160.0, 240.0]) {
+        below.value = height;
+        await tester.pump();
+        await tester.pump();
+      }
+    }
+
+    testWidgets('pushes the text up for a reader who scrolled back down', (
+      tester,
+    ) async {
+      final position = await pump(tester);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 300));
+      await tester.pumpAndSettle();
+      // Back down, to just short of the very end.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -290));
+      await tester.pumpAndSettle();
+      final end = position.maxScrollExtent;
+      expect(position.pixels, closeTo(end - 10, 1));
+
+      await keyboard(tester);
+      expect(position.pixels, closeTo(position.maxScrollExtent - 10, 1));
+    });
+
+    testWidgets('leaves a reader who scrolled away where they are', (
+      tester,
+    ) async {
+      final position = await pump(tester);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 300));
+      await tester.pumpAndSettle();
+      final read = position.pixels;
+
+      await keyboard(tester);
+      expect(position.pixels, closeTo(read, 0.5));
+    });
   });
 
   testWidgets(
