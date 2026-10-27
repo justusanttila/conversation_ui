@@ -80,6 +80,53 @@ void main() {
     expect(find.text('message 39'), findsOneWidget);
   });
 
+  testWidgets('a shorter viewport pushes up the text a reader scrolled to', (
+    tester,
+  ) async {
+    final below = ValueNotifier<double>(0);
+    addTearDown(below.dispose);
+    final controller = ConversationController();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder<double>(
+            valueListenable: below,
+            builder: (context, height, _) => Column(
+              children: [
+                Expanded(
+                  child: ConversationViewport(
+                    items: items(40),
+                    controller: controller,
+                  ),
+                ),
+                SizedBox(height: height),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // The reader scrolls back some way, away from the end.
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 300));
+    await tester.pumpAndSettle();
+    final viewport = tester.getRect(find.byType(CustomScrollView));
+    final bottomText = find.text('message 30');
+    expect(tester.getRect(bottomText).bottom, lessThan(viewport.bottom));
+    final gap = viewport.bottom - tester.getRect(bottomText).bottom;
+
+    for (final height in [80.0, 160.0, 240.0]) {
+      below.value = height;
+      await tester.pump();
+      await tester.pump();
+    }
+    final shorter = tester.getRect(find.byType(CustomScrollView));
+    expect(
+      shorter.bottom - tester.getRect(bottomText).bottom,
+      closeTo(gap, 0.5),
+    );
+  });
+
   testWidgets(
     'missing stable IDs fail safely and duplicate IDs explain the contract',
     (tester) async {

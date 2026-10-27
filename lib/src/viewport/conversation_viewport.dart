@@ -120,6 +120,10 @@ class _ConversationViewportState extends State<ConversationViewport> {
   bool get _reserveActive =>
       widget.reserveTrailingViewport && !_reserveReleasedByStreamEnd;
 
+  /// Whether reserved space is left below the pinned item, which then stays
+  /// where it is pinned when the viewport gets shorter.
+  bool get _reserveHoldsSpace => _reserveActive && _renderedReserve > 0.5;
+
   /// Scroll offset of [ConversationViewport.reserveAnchorItemId], measured
   /// after layout; null until known (a full viewport is reserved meanwhile).
   /// The reserve itself is sized in layout from this, so it tracks the
@@ -131,12 +135,11 @@ class _ConversationViewportState extends State<ConversationViewport> {
   double _previousKeyboardInset = 0;
   int _scrollGeneration = 0;
 
-  /// The viewport's height at the last metrics change, and whether the
-  /// transcript end was in view as of the last scroll: when the viewport
+  /// The viewport's height at the last metrics change: when the viewport
   /// gets shorter (a keyboard opening under a Scaffold, which removes its
-  /// inset from the body's MediaQuery), what was at the bottom stays there.
+  /// inset from the body's MediaQuery), the text pushes up, so what was at
+  /// the bottom stays in view, wherever the reader is in the transcript.
   double? _lastViewportDimension;
-  bool _atBottomBeforeResize = false;
 
   /// Set the moment the user scrolls toward the start, which stops every
   /// automatic follow of the bottom until they scroll back to the end or
@@ -146,9 +149,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
   @override
   void initState() {
     super.initState();
-    _scrollController
-      ..addListener(_updateNearBottom)
-      ..addListener(_trackBottomForResize);
+    _scrollController.addListener(_updateNearBottom);
     _attachController(widget.controller);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_applyInitialPosition());
@@ -263,7 +264,6 @@ class _ConversationViewportState extends State<ConversationViewport> {
     widget.controller.detach(owner: _controllerAttachment);
     _scrollController
       ..removeListener(_updateNearBottom)
-      ..removeListener(_trackBottomForResize)
       ..dispose();
     super.dispose();
   }
@@ -518,8 +518,6 @@ class _ConversationViewportState extends State<ConversationViewport> {
     });
   }
 
-  void _trackBottomForResize() => _atBottomBeforeResize = _isNearBottom(null);
-
   bool _onScrollMetrics(ScrollMetricsNotification notification) {
     if (notification.depth != 0) return false;
     _scheduleReserveUpdate();
@@ -528,9 +526,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
     _lastViewportDimension = viewport;
     if (previous != null &&
         viewport < previous &&
-        _atBottomBeforeResize &&
-        !_detached &&
-        !_reserveActive &&
+        !_reserveHoldsSpace &&
         widget.behavior.keepBottomOnKeyboardOpen &&
         _scrollController.hasClients) {
       final position = _scrollController.position;
@@ -540,7 +536,6 @@ class _ConversationViewportState extends State<ConversationViewport> {
       );
       if (target != position.pixels) _scrollController.jumpTo(target);
     }
-    if (_scrollController.hasClients) _trackBottomForResize();
     return false;
   }
 
