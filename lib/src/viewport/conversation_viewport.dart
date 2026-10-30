@@ -41,8 +41,10 @@ class ConversationViewport extends StatefulWidget {
 
   /// Adds one viewport of scroll space after the transcript, so a newly
   /// submitted item can be scrolled to the top while its reply grows below
-  /// it. While set, the viewport does not follow the bottom on its own; the
-  /// transcript end, not the reserved space, counts as the bottom.
+  /// it. While set, the viewport does not follow the bottom on its own; once
+  /// the reply has outgrown that space, a reader who scrolls down to its end
+  /// is followed as it grows, until they scroll back up. The transcript end,
+  /// not the reserved space, counts as the bottom.
   final bool reserveTrailingViewport;
 
   /// The item that [reserveTrailingViewport] makes room to pin at the top.
@@ -143,6 +145,12 @@ class _ConversationViewportState extends State<ConversationViewport> {
   double? _lastViewportDimension;
   bool _atBottomBeforeResize = false;
 
+  /// Set when the reader, during a turn whose reply has outgrown its
+  /// reserved space, scrolls down to the end themselves: from then on the
+  /// growing reply is followed. A reply is never followed on its own, and
+  /// scrolling back up, or the next turn, ends it.
+  bool _followsReply = false;
+
   /// Set the moment the user scrolls toward the start, which stops every
   /// automatic follow of the bottom until they scroll back to the end or
   /// something asks explicitly to scroll to the bottom.
@@ -180,6 +188,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
     if (!oldWidget.reserveTrailingViewport && widget.reserveTrailingViewport ||
         oldWidget.reserveAnchorItemId != widget.reserveAnchorItemId) {
       _pinOffset = null;
+      _followsReply = false;
     }
     _scheduleReserveUpdate();
     final itemsChanged = !_sameItemIds(oldWidget.items, widget.items);
@@ -195,18 +204,23 @@ class _ConversationViewportState extends State<ConversationViewport> {
         if (mounted) unawaited(_applyInitialPosition());
       });
     }
+    final grew =
+        widget.streamingItemId != null &&
+        (streamingChanged || itemsChanged) &&
+        widget.behavior.followStreamingWhenNearBottom;
     if (wasNearBottom &&
         !_detached &&
         !_reserveActive &&
         ((bottomInsetChanged && widget.behavior.followBottomOnInsetChange) ||
-            (streamingChanged &&
-                widget.streamingItemId != null &&
-                widget.behavior.followStreamingWhenNearBottom) ||
-            (itemsChanged &&
-                widget.streamingItemId != null &&
-                widget.behavior.followStreamingWhenNearBottom))) {
+            grew)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _nearBottom && !_detached) {
+          unawaited(_scrollToBottom(false));
+        }
+      });
+    } else if (_followsReply && !_detached && _reserveActive && grew) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _followsReply && !_detached) {
           unawaited(_scrollToBottom(false));
         }
       });
@@ -458,6 +472,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
   void _updateNearBottom() {
     if (!_scrollController.hasClients) return;
     if (_detached && _reachedEndAgain()) _detached = false;
+    _startFollowingReply();
     _updateAnchorBelow();
     final isNear = _isNearBottom(widget.behavior.nearBottomThreshold);
     if (_hasPublishedNearBottom && isNear == _nearBottom) return;
@@ -488,6 +503,19 @@ class _ConversationViewportState extends State<ConversationViewport> {
     return index > visible.$2;
   }
 
+  /// Starts following the reply when the reader has scrolled down to its
+  /// end themselves, past the space reserved for it.
+  void _startFollowingReply() {
+    if (_followsReply || !_reserveActive || _renderedReserve > 0.5) return;
+    final scrollingToEnd =
+        _scrollController.position.userScrollDirection ==
+        ScrollDirection.reverse;
+    if (scrollingToEnd && _isNearBottom(null)) {
+      _followsReply = true;
+      _detached = false;
+    }
+  }
+
   /// Back at the end: within the near-bottom threshold while the user is
   /// scrolling toward it, or flush with it once they have stopped.
   bool _reachedEndAgain() {
@@ -508,6 +536,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
             (notification.scrollDelta ?? 0) < 0) ||
         (notification is UserScrollNotification &&
             notification.direction == ScrollDirection.forward);
+    if (towardStart) _followsReply = false;
     if (towardStart && !_detached) {
       _detached = true;
       _scrollGeneration++;

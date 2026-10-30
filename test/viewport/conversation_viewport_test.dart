@@ -638,6 +638,67 @@ void main() {
       expect(scroll.maxScrollExtent, greaterThan(transcriptOnly));
     });
 
+    testWidgets('a reply is followed once the reader scrolls to its end', (
+      tester,
+    ) async {
+      final controller = ConversationController();
+      List<ConversationItem> transcript(int words) => [
+        ...items(9),
+        ConversationItem(
+          id: 'item-9',
+          role: ConversationRole.user,
+          blocks: const [TextBlock('question')],
+        ),
+        ConversationItem(
+          id: 'reply',
+          role: ConversationRole.assistant,
+          blocks: [TextBlock('reply ${'word ' * words}')],
+        ),
+      ];
+      Widget build(int words) => MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 400,
+            child: ConversationViewport(
+              items: transcript(words),
+              controller: controller,
+              streamingItemId: 'reply',
+              reserveTrailingViewport: true,
+              reserveAnchorItemId: 'item-9',
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(build(1));
+      await tester.pumpAndSettle();
+      await controller.scrollToItem('item-9', animated: false, alignment: 0);
+      await tester.pumpAndSettle();
+      final scroll = position(tester);
+      final pinned = scroll.pixels;
+
+      // Past the reserve, the reply runs on below without moving the page.
+      await tester.pumpWidget(build(600));
+      await tester.pumpAndSettle();
+      expect(scroll.pixels, closeTo(pinned, 1));
+
+      // The reader scrolls down to its end: now it is followed.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -5000));
+      await tester.pumpAndSettle();
+      expect(scroll.pixels, closeTo(scroll.maxScrollExtent, 1));
+      await tester.pumpWidget(build(900));
+      await tester.pumpAndSettle();
+      expect(scroll.pixels, closeTo(scroll.maxScrollExtent, 1));
+
+      // Scrolling back up stops it.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 100));
+      await tester.pumpAndSettle();
+      final read = scroll.pixels;
+      await tester.pumpWidget(build(1200));
+      await tester.pumpAndSettle();
+      expect(scroll.pixels, closeTo(read, 1));
+    });
+
     testWidgets('anchored reserve is capped by the pin alignment', (
       tester,
     ) async {
