@@ -1093,6 +1093,63 @@ void main() {
     },
   );
 
+  group('followAppendedItemsWhenNearBottom', () {
+    Widget build(
+      ConversationController controller,
+      List<ConversationItem> rows,
+    ) => MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          height: 180,
+          child: ConversationViewport(
+            items: rows,
+            controller: controller,
+            behavior: const ConversationBehavior(
+              followAppendedItemsWhenNearBottom: true,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    testWidgets('follows items added at the end', (tester) async {
+      final controller = ConversationController();
+      await tester.pumpWidget(build(controller, items(20)));
+      await tester.pumpAndSettle();
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      expect(position.pixels, position.maxScrollExtent);
+      final before = position.pixels;
+
+      await tester.pumpWidget(build(controller, items(24)));
+      await tester.pump();
+      await tester.pump();
+      expect(position.pixels, greaterThan(before));
+      expect(position.pixels, closeTo(position.maxScrollExtent, 0.5));
+    });
+
+    testWidgets('leaves a reader who scrolled up where they are', (
+      tester,
+    ) async {
+      final controller = ConversationController();
+      await tester.pumpWidget(build(controller, items(20)));
+      await tester.pumpAndSettle();
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 30));
+      await tester.pump();
+      final held = position.pixels;
+
+      await tester.pumpWidget(build(controller, items(24)));
+      await tester.pump();
+      await tester.pump();
+      expect(position.pixels, closeTo(held, 0.5));
+    });
+  });
+
   testWidgets('publishes the initial away-from-bottom state', (tester) async {
     final nearBottomStates = <bool>[];
     await tester.pumpWidget(

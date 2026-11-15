@@ -8,6 +8,12 @@ class ConversationBehavior {
   /// as the reader is within [nearBottomThreshold] of the end.
   final bool followStreamingWhenNearBottom;
 
+  /// Keeps the newest content in view when items are added at the end (a
+  /// message, a tool row, a card) while the reader is within
+  /// [nearBottomThreshold] of the end and has not scrolled up. Useful when
+  /// replies arrive as several items rather than one streaming item.
+  final bool followAppendedItemsWhenNearBottom;
+
   /// Keeps the end in view when the viewport shrinks or the keyboard opens
   /// while the reader is near the end.
   final bool keepBottomOnKeyboardOpen;
@@ -28,6 +34,7 @@ class ConversationBehavior {
   const ConversationBehavior({
     this.initialPosition = InitialConversationPosition.bottom,
     this.followStreamingWhenNearBottom = true,
+    this.followAppendedItemsWhenNearBottom = false,
     this.keepBottomOnKeyboardOpen = true,
     this.followBottomOnInsetChange = true,
     this.releaseReserveWhenStreamEnds = true,

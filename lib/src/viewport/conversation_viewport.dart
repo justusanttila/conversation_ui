@@ -205,9 +205,11 @@ class _ConversationViewportState extends State<ConversationViewport> {
       });
     }
     final grew =
-        widget.streamingItemId != null &&
-        (streamingChanged || itemsChanged) &&
-        widget.behavior.followStreamingWhenNearBottom;
+        (widget.streamingItemId != null &&
+            (streamingChanged || itemsChanged) &&
+            widget.behavior.followStreamingWhenNearBottom) ||
+        (widget.behavior.followAppendedItemsWhenNearBottom &&
+            _appendedAtEnd(oldWidget.items, widget.items));
     if (wasNearBottom &&
         !_detached &&
         !_reserveActive &&
@@ -296,6 +298,16 @@ class _ConversationViewportState extends State<ConversationViewport> {
       if (before[index].id != after[index].id) return false;
     }
     return true;
+  }
+
+  /// Whether [after] ends with an item [before] did not have.
+  bool _appendedAtEnd(
+    List<ConversationItem> before,
+    List<ConversationItem> after,
+  ) {
+    if (after.isEmpty) return false;
+    final last = after.last.id;
+    return !before.any((item) => item.id == last);
   }
 
   bool _streamingItemMutated(
