@@ -307,6 +307,42 @@ void main() {
     expect(cancelled, isTrue);
   });
 
+  testWidgets('an app styles the field and keeps the hint and button', (
+    tester,
+  ) async {
+    final text = TextEditingController();
+    addTearDown(text.dispose);
+    final focus = FocusNode();
+    addTearDown(focus.dispose);
+    final border = OutlineInputBorder(borderRadius: BorderRadius.circular(25));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConversationComposer(
+            controller: text,
+            focusNode: focus,
+            hintText: 'Ask',
+            submitInsideField: true,
+            onSubmit: (_) {},
+            decoration: InputDecoration(
+              filled: true,
+              border: border,
+              contentPadding: const EdgeInsets.fromLTRB(20, 14, 6, 14),
+            ),
+          ),
+        ),
+      ),
+    );
+    final field = tester.widget<TextField>(
+      find.byKey(const Key('conversation-composer-field')),
+    );
+    expect(field.decoration!.filled, isTrue);
+    expect(field.decoration!.border, border);
+    expect(field.decoration!.hintText, 'Ask');
+    expect(field.decoration!.suffixIcon, isNotNull);
+    expect(find.byKey(const Key('conversation-composer-submit')), findsOne);
+  });
+
   testWidgets(
     'sending closes the keyboard on phones, and the reply ending does not '
     'bring it back',

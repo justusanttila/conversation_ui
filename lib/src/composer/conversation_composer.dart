@@ -29,10 +29,8 @@ class ComposerAction {
 }
 
 /// Draws the composer's action button in the app's own style.
-typedef ComposerActionBuilder = Widget Function(
-  BuildContext context,
-  ComposerAction action,
-);
+typedef ComposerActionBuilder =
+    Widget Function(BuildContext context, ComposerAction action);
 
 class ConversationComposer extends StatefulWidget {
   final TextEditingController controller;
@@ -61,6 +59,11 @@ class ConversationComposer extends StatefulWidget {
   /// still decides what the button does and when it can be pressed.
   final ComposerActionBuilder? actionBuilder;
 
+  /// The field's look (border, fill, padding) in the app's own style. The
+  /// composer still sets the hint and, with [submitInsideField], the button
+  /// at the trailing end. Without it the field has a plain outline.
+  final InputDecoration? decoration;
+
   const ConversationComposer({
     super.key,
     required this.controller,
@@ -79,6 +82,7 @@ class ConversationComposer extends StatefulWidget {
     this.submitOnEnter = false,
     this.submitInsideField = false,
     this.actionBuilder,
+    this.decoration,
   });
 
   @override
@@ -252,19 +256,26 @@ class _ConversationComposerState extends State<ConversationComposer> {
                     maxLines: 10,
                     textCapitalization: TextCapitalization.sentences,
                     textInputAction: TextInputAction.newline,
-                    decoration: InputDecoration(
-                      hintText: effectiveHint,
-                      border: const OutlineInputBorder(),
-                      suffixIcon: widget.submitInsideField
-                          ? Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: _actionButton(isBusy),
-                            )
-                          : null,
-                      suffixIconConstraints: widget.submitInsideField
-                          ? const BoxConstraints(minWidth: 32, minHeight: 32)
-                          : null,
-                    ),
+                    decoration:
+                        (widget.decoration ??
+                                const InputDecoration(
+                                  border: OutlineInputBorder(),
+                                ))
+                            .copyWith(
+                              hintText: effectiveHint,
+                              suffixIcon: widget.submitInsideField
+                                  ? Padding(
+                                      padding: const EdgeInsets.only(right: 6),
+                                      child: _actionButton(isBusy),
+                                    )
+                                  : null,
+                              suffixIconConstraints: widget.submitInsideField
+                                  ? const BoxConstraints(
+                                      minWidth: 32,
+                                      minHeight: 32,
+                                    )
+                                  : null,
+                            ),
                   ),
                 ),
               ),
