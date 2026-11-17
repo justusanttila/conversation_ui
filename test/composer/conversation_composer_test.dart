@@ -1,4 +1,5 @@
 import 'package:conversation_ui/conversation_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -305,4 +306,71 @@ void main() {
     await tester.tap(find.byKey(const Key('conversation-composer-cancel')));
     expect(cancelled, isTrue);
   });
+
+  testWidgets(
+    'sending closes the keyboard on phones, and the reply ending does not '
+    'bring it back',
+    (tester) async {
+      final text = TextEditingController();
+      final focus = FocusNode();
+      addTearDown(text.dispose);
+      addTearDown(focus.dispose);
+      Widget composer(ComposerMode mode) => MaterialApp(
+        home: Scaffold(
+          body: ConversationComposer(
+            controller: text,
+            focusNode: focus,
+            mode: mode,
+            onSubmit: (_) => text.clear(),
+          ),
+        ),
+      );
+      await tester.pumpWidget(composer(ComposerMode.compose));
+      await tester.enterText(
+        find.byKey(const Key('conversation-composer-field')),
+        'hello',
+      );
+      await tester.pump();
+      expect(focus.hasFocus, isTrue);
+      await tester.tap(find.byKey(const Key('conversation-composer-submit')));
+      await tester.pumpWidget(composer(ComposerMode.busy));
+      await tester.pumpWidget(composer(ComposerMode.compose));
+      final phone =
+          defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS;
+      // Desktops keep the field focused for the next message.
+      expect(focus.hasFocus, !phone);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets('sending with Enter keeps the field focused on desktops', (
+    tester,
+  ) async {
+    final text = TextEditingController();
+    final focus = FocusNode();
+    addTearDown(text.dispose);
+    addTearDown(focus.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConversationComposer(
+            controller: text,
+            focusNode: focus,
+            submitOnEnter: true,
+            onSubmit: (_) => text.clear(),
+          ),
+        ),
+      ),
+    );
+    await tester.enterText(
+      find.byKey(const Key('conversation-composer-field')),
+      'hello',
+    );
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(text.text, isEmpty);
+    expect(focus.hasFocus, isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }
