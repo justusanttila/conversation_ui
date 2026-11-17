@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -28,8 +29,10 @@ class ComposerAction {
 }
 
 /// Draws the composer's action button in the app's own style.
-typedef ComposerActionBuilder =
-    Widget Function(BuildContext context, ComposerAction action);
+typedef ComposerActionBuilder = Widget Function(
+  BuildContext context,
+  ComposerAction action,
+);
 
 class ConversationComposer extends StatefulWidget {
   final TextEditingController controller;
@@ -116,8 +119,17 @@ class _ConversationComposerState extends State<ConversationComposer> {
 
   void _submit() {
     if (!_canSubmit) return;
+    // On phones the soft keyboard goes away with the sent message. A focused
+    // field would otherwise bring it back when the reply ends and the field
+    // stops being read-only, covering the reply.
+    if (_touchPlatform) widget.focusNode.unfocus();
     widget.onSubmit!(widget.controller.text.trim());
   }
+
+  static bool get _touchPlatform =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
   KeyEventResult _onKey(KeyEvent event) {
     if (event is KeyUpEvent ||
