@@ -37,6 +37,39 @@ void main() {
     expect(intent?.kind, ConversationActionKind.copy);
   });
 
+  testWidgets('the anchor is seen again when a scroll ends on it', (
+    tester,
+  ) async {
+    // The scroll's last move happens before the list lays out, so the
+    // answer must not wait for another scroll or touch.
+    final reports = <bool>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConversationViewport(
+            items: items(40),
+            controller: ConversationController(),
+            anchorItemId: 'item-38',
+            onAnchorBelowViewportChanged: reports.add,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+
+    position.jumpTo(0);
+    await tester.pump();
+    await tester.pump();
+    expect(reports.last, isTrue);
+
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pump();
+    expect(reports.last, isFalse);
+  });
+
   testWidgets('a shorter viewport keeps the transcript end in view', (
     tester,
   ) async {

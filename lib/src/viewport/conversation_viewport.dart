@@ -162,6 +162,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
     _scrollController
       ..addListener(_updateNearBottom)
       ..addListener(_trackBottomForResize);
+    _listController.addListener(_scheduleAnchorCheck);
     _attachController(widget.controller);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_applyInitialPosition());
@@ -282,6 +283,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
   @override
   void dispose() {
     widget.controller.detach(owner: _controllerAttachment);
+    _listController.removeListener(_scheduleAnchorCheck);
     _scrollController
       ..removeListener(_updateNearBottom)
       ..removeListener(_trackBottomForResize)
@@ -502,6 +504,21 @@ class _ConversationViewportState extends State<ConversationViewport> {
     _publishedAnchorBelow = below;
     callback(below);
   }
+
+  /// The list learns which items show only when it lays out, after the
+  /// scroll that moved them, so the last scroll of a fling would leave the
+  /// anchor's state stale until the next one. The list says when they
+  /// change, mid-layout, so the check waits for the frame to finish.
+  void _scheduleAnchorCheck() {
+    if (_anchorCheckScheduled) return;
+    _anchorCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _anchorCheckScheduled = false;
+      if (mounted) _updateAnchorBelow();
+    });
+  }
+
+  bool _anchorCheckScheduled = false;
 
   bool _isAnchorBelowViewport() {
     final index = widget.items.indexWhere(
