@@ -70,6 +70,63 @@ void main() {
     expect(reports.last, isFalse);
   });
 
+  testWidgets('the anchor is reported afresh after the transcript is swapped', (
+    tester,
+  ) async {
+    // As an app switching to another branch of a chat does: other items,
+    // then a jump to the end. Apps show their scroll-down button from these
+    // reports alone, so scrolling up again must report it.
+    final reports = <bool>[];
+    final controller = ConversationController();
+    var shown = items(40);
+    late StateSetter setItems;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              setItems = setState;
+              return ConversationViewport(
+                items: shown,
+                controller: controller,
+                anchorItemId: shown[shown.length - 2].id,
+                onAnchorBelowViewportChanged: reports.add,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    position.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(reports.last, isTrue);
+
+    setItems(() {
+      shown = [
+        for (final item in items(50))
+          ConversationItem(
+            id: 'other-${item.id}',
+            role: item.role,
+            blocks: item.blocks,
+          ),
+      ];
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      controller.scrollToBottom(animated: false);
+    });
+    await tester.pumpAndSettle();
+    expect(position.pixels, position.maxScrollExtent);
+    expect(reports.last, isFalse);
+
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 3000));
+    await tester.pumpAndSettle();
+    expect(reports.last, isTrue);
+  });
+
   testWidgets('a shorter viewport keeps the transcript end in view', (
     tester,
   ) async {
