@@ -170,6 +170,48 @@ void main() {
     expect(find.text('message 39'), findsOneWidget);
   });
 
+  testWidgets('holdBottom keeps a longer last item at the bottom in the '
+      'frame it first shows', (tester) async {
+    // As an app swapping the last reply for a longer version of it: a
+    // scroll asked for after the frame would show one frame with the new
+    // end below the screen.
+    final transcript = ValueNotifier<List<ConversationItem>>(items(20));
+    addTearDown(transcript.dispose);
+    final controller = ConversationController();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder<List<ConversationItem>>(
+            valueListenable: transcript,
+            builder: (context, value, _) =>
+                ConversationViewport(items: value, controller: controller),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    expect(position.pixels, position.maxScrollExtent);
+    final before = position.maxScrollExtent;
+
+    controller.holdBottom();
+    transcript.value = [
+      ...transcript.value.sublist(0, 19),
+      ConversationItem(
+        id: 'item-19-variant',
+        role: ConversationRole.assistant,
+        blocks: [TextBlock(List.filled(30, 'a longer line').join('\n'))],
+      ),
+    ];
+    await tester.pump();
+
+    expect(position.maxScrollExtent, greaterThan(before + 200));
+    expect(position.pixels, closeTo(position.maxScrollExtent, 0.5));
+    expect(controller.isNearBottom(threshold: 1), isTrue);
+  });
+
   group('a shorter viewport', () {
     final below = ValueNotifier<double>(0);
     tearDownAll(below.dispose);

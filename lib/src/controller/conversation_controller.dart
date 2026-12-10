@@ -12,6 +12,7 @@ typedef ConversationScrollToItem =
     );
 typedef ConversationCancelScroll = void Function();
 typedef ConversationNearBottom = bool Function(double? threshold);
+typedef ConversationHoldBottom = void Function();
 
 /// A hook-free, implementation-private seam for controlling a viewport.
 class ConversationController extends ChangeNotifier {
@@ -20,6 +21,7 @@ class ConversationController extends ChangeNotifier {
   ConversationScrollToItem? _scrollToItem;
   ConversationCancelScroll? _cancelScroll;
   ConversationNearBottom? _isNearBottom;
+  ConversationHoldBottom? _holdBottom;
   Object? _attachmentOwner;
   bool _nearBottom = false;
 
@@ -46,12 +48,22 @@ class ConversationController extends ChangeNotifier {
 
   void cancelActiveScroll() => _cancelScroll?.call();
 
+  /// Keeps the end of the transcript at the bottom of the screen through the
+  /// next layout, for a change the app makes to the end itself, such as
+  /// swapping the last reply for another version of it. A scroll asked for
+  /// after the frame comes one frame late, so a longer replacement would be
+  /// drawn once with its end below the screen before jumping into place.
+  /// Call it before the change is built; it moves the list in the same
+  /// layout that measures the new content.
+  void holdBottom() => _holdBottom?.call();
+
   void attach({
     required ConversationScrollToBottom scrollToBottom,
     required ConversationScrollToTop scrollToTop,
     required ConversationScrollToItem scrollToItem,
     required ConversationCancelScroll cancelScroll,
     ConversationNearBottom? isNearBottom,
+    ConversationHoldBottom? holdBottom,
     Object? owner,
   }) {
     _scrollToBottom = scrollToBottom;
@@ -59,6 +71,7 @@ class ConversationController extends ChangeNotifier {
     _scrollToItem = scrollToItem;
     _cancelScroll = cancelScroll;
     _isNearBottom = isNearBottom;
+    _holdBottom = holdBottom;
     _attachmentOwner = owner;
   }
 
@@ -72,6 +85,7 @@ class ConversationController extends ChangeNotifier {
     _scrollToItem = null;
     _cancelScroll = null;
     _isNearBottom = null;
+    _holdBottom = null;
     _attachmentOwner = null;
     _setNearBottom(false);
   }
