@@ -15,6 +15,7 @@ import '../controller/conversation_controller.dart';
 import '../model/conversation_block.dart';
 import '../model/conversation_item.dart';
 import '../theme/conversation_theme.dart';
+import 'end_holding_scroll_controller.dart';
 import 'reserved_trailing_sliver.dart';
 
 /// A virtualized, stable-ID conversation list with private scroll mechanics.
@@ -91,7 +92,8 @@ class ConversationViewport extends StatefulWidget {
 }
 
 class _ConversationViewportState extends State<ConversationViewport> {
-  final ScrollController _scrollController = ScrollController();
+  final EndHoldingScrollController _scrollController =
+      EndHoldingScrollController();
   final ListController _listController = ListController();
   final Object _controllerAttachment = Object();
   bool _nearBottom = false;
@@ -156,12 +158,18 @@ class _ConversationViewportState extends State<ConversationViewport> {
   /// something asks explicitly to scroll to the bottom.
   bool _detached = false;
 
+  /// Set by [ConversationController.holdBottom] until the frame after it has
+  /// been laid out: every layout of that frame keeps the transcript end at
+  /// the bottom, so new content at the end is never drawn below the screen.
+  bool _holdingBottom = false;
+
   @override
   void initState() {
     super.initState();
     _scrollController
       ..addListener(_updateNearBottom)
-      ..addListener(_trackBottomForResize);
+      ..addListener(_trackBottomForResize)
+      ..heldOffset = _heldOffset;
     _listController.addListener(_scheduleAnchorCheck);
     _attachController(widget.controller);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -275,6 +283,7 @@ class _ConversationViewportState extends State<ConversationViewport> {
       scrollToItem: _scrollToItem,
       cancelScroll: _cancelScroll,
       isNearBottom: _isNearBottom,
+      holdBottom: _holdBottom,
       owner: _controllerAttachment,
     );
     controller.setNearBottom(_nearBottom);
@@ -365,6 +374,22 @@ class _ConversationViewportState extends State<ConversationViewport> {
       }
       return generation == _scrollGeneration;
     }
+  }
+
+  void _holdBottom() {
+    if (_holdingBottom) return;
+    _holdingBottom = true;
+    _detached = false;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => _holdingBottom = false)
+      ..ensureVisualUpdate();
+  }
+
+  double? _heldOffset(ScrollMetrics metrics) {
+    if (!_holdingBottom) return null;
+    // The reserve sits after the transcript, so the end is the maximum
+    // minus whatever is currently reserved.
+    return metrics.maxScrollExtent - _renderedReserve;
   }
 
   /// Aligns the trailing inset row to the viewport end. Without reserved
