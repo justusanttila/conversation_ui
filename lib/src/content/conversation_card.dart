@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A neutral card shell for structured consumer-owned content.
 class ConversationCard extends StatelessWidget {
