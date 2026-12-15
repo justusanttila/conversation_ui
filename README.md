@@ -57,7 +57,7 @@ dependencies:
 
 ```dart
 import 'package:conversation_ui/conversation_ui.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -115,6 +115,11 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 }
 ```
+
+The widgets are built on `material_ui`, which replaced the SDK's Material
+library in Flutter 3.50. `MarkdownBlockView` wraps flutter_markdown_plus,
+which still reads the SDK's theme, in `MaterialUiCompatibilityBridge`
+itself, so an app needs no bridge of its own for it.
 
 A streaming reply is an item with `isStreaming: true` whose blocks the app
 replaces as text arrives. Pass its id as `streamingItemId` so the viewport
