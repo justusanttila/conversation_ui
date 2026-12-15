@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../configuration/conversation_action_policy.dart';
 import '../configuration/conversation_behavior.dart';
