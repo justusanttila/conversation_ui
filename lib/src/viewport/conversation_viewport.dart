@@ -22,6 +22,10 @@ import 'reserved_trailing_sliver.dart';
 class ConversationViewport extends StatefulWidget {
   final List<ConversationItem> items;
   final ConversationController controller;
+
+  /// The item being written, if one is. It need not be the last: while
+  /// it is wholly above the screen, its growth leaves what is on screen
+  /// where it is instead of pushing it down.
   final ConversationItemId? streamingItemId;
   final bool isLoading;
   final double bottomInset;
@@ -386,10 +390,50 @@ class _ConversationViewportState extends State<ConversationViewport> {
   }
 
   double? _heldOffset(ScrollMetrics metrics) {
-    if (!_holdingBottom) return null;
+    final still = _offsetKeepingStill(metrics);
+    if (!_holdingBottom) return still;
     // The reserve sits after the transcript, so the end is the maximum
     // minus whatever is currently reserved.
     return metrics.maxScrollExtent - _renderedReserve;
+  }
+
+  /// The streaming item and its extent as last laid out.
+  ConversationItemId? _measuredStreamingId;
+  double? _measuredStreamingExtent;
+
+  /// The offset that keeps what is on screen still when the streaming item
+  /// has changed size while wholly above the screen, or null to leave the
+  /// position alone. A reader who scrolled on past a reply being written
+  /// reads on undisturbed; one who can see it watches it push on down.
+  double? _offsetKeepingStill(ScrollMetrics metrics) {
+    final id = widget.streamingItemId;
+    final index = id == null
+        ? -1
+        : widget.items.indexWhere((item) => item.id == id);
+    if (index < 0 ||
+        !_listController.isAttached ||
+        index >= _listController.numberOfItems) {
+      _measuredStreamingId = null;
+      _measuredStreamingExtent = null;
+      return null;
+    }
+    final (extent, estimated) = _listController.extentForIndex(index);
+    final previous = _measuredStreamingId == id
+        ? _measuredStreamingExtent
+        : null;
+    _measuredStreamingId = id;
+    _measuredStreamingExtent = estimated ? null : extent;
+    if (previous == null || estimated) return null;
+    final delta = extent - previous;
+    if (delta.abs() < 0.5) return null;
+    var top = widget.theme.viewportPadding
+        .resolve(Directionality.of(context))
+        .top;
+    for (var i = 0; i < index; i++) {
+      top += _listController.extentForIndex(i).$1;
+    }
+    if (top + previous > metrics.pixels + 0.5) return null;
+    return metrics.pixels + delta;
   }
 
   /// Aligns the trailing inset row to the viewport end. Without reserved
