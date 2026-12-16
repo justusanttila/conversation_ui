@@ -429,6 +429,70 @@ void main() {
     expect(scrollable.position.pixels, scrollable.position.maxScrollExtent);
   });
 
+  group('an item written further up', () {
+    List<ConversationItem> withItem5(String text) => [
+      for (final item in items(30))
+        item.id == 'item-5'
+            ? ConversationItem(
+                id: item.id,
+                role: item.role,
+                blocks: [TextBlock(text)],
+              )
+            : item,
+    ];
+
+    Future<ConversationController> pump(
+      WidgetTester tester,
+      List<ConversationItem> list,
+    ) async {
+      final controller = ConversationController();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              height: 300,
+              child: ConversationViewport(
+                items: list,
+                controller: controller,
+                streamingItemId: 'item-5',
+                behavior: const ConversationBehavior(
+                  initialPosition: InitialConversationPosition.none,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return controller;
+    }
+
+    testWidgets('leaves the text on screen still while it is above it', (
+      tester,
+    ) async {
+      final controller = await pump(tester, withItem5('a'));
+      await controller.scrollToItem('item-6', alignment: 0);
+      await tester.pumpAndSettle();
+      final before = tester.getTopLeft(find.text('message 7')).dy;
+
+      for (final lines in [3, 8, 20]) {
+        await pump(tester, withItem5(List.filled(lines, 'line').join('\n')));
+        expect(tester.getTopLeft(find.text('message 7')).dy, before);
+      }
+    });
+
+    testWidgets('pushes the text below down while it can be seen', (
+      tester,
+    ) async {
+      final controller = await pump(tester, withItem5('a'));
+      await controller.scrollToItem('item-5', alignment: 0);
+      await tester.pumpAndSettle();
+      final before = tester.getTopLeft(find.text('message 6')).dy;
+      await pump(tester, withItem5('a\nb\nc'));
+      expect(tester.getTopLeft(find.text('message 6')).dy, greaterThan(before));
+    });
+  });
+
   testWidgets('manualScroll behavior does not follow a growing reply', (
     tester,
   ) async {
