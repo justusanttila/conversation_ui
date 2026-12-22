@@ -30,6 +30,10 @@ own messages into `ConversationItem`s and handles the callbacks.
   newly arrived piece of text in while keeping line breaks and Markdown as
   they will be in the finished reply. `docs/streaming-reveal-notes.md` says
   why it is built the way it is.
+- **`TextSearchController`** finds words in the texts the app gives it and
+  steps through the places. `TextSearchBar` is its field with the count and
+  arrows, and `TextMatchHighlight`, under a `TextSearchScope`, marks the
+  matches in whatever text a row draws, Markdown included.
 - **`MarkdownBlockView`** renders Markdown with tables that scroll sideways
   and, unless turned off, TeX such as `$\rightarrow$` shown as the
   characters it stands for (`withMathAsText`).
