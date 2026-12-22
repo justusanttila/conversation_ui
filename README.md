@@ -33,7 +33,8 @@ own messages into `ConversationItem`s and handles the callbacks.
 - **`TextSearchController`** finds words in the texts the app gives it and
   steps through the places. `TextSearchBar` is its field with the count and
   arrows, and `TextMatchHighlight`, under a `TextSearchScope`, marks the
-  matches in whatever text a row draws, Markdown included.
+  matches in whatever text a row draws, Markdown included. An app that shows
+  pages instead of rows opens them itself (`onShowText`, `readersPlace`).
 - **`MarkdownBlockView`** renders Markdown with tables that scroll sideways
   and, unless turned off, TeX such as `$\rightarrow$` shown as the
   characters it stands for (`withMathAsText`).

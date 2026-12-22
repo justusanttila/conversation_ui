@@ -37,8 +37,8 @@ class _TextMatchHighlightState extends State<TextMatchHighlight>
   final _box = GlobalKey();
   TextSearchController? _controller;
 
-  /// Where down the screen a match is put: below the search bar, with more
-  /// of the text after it than before.
+  /// Where down the screen a match is put: in the upper part, with more of
+  /// the text after it than before.
   static const _alignment = 0.3;
 
   /// A match between these shares of the screen's height is left where it

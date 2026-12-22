@@ -110,11 +110,20 @@ abstract interface class SearchTarget {
 /// its own matches with a `TextMatchHighlight`, and `TextSearchBar` is the
 /// field with its count and arrows.
 class TextSearchController extends ChangeNotifier {
-  TextSearchController({this.onShowText});
+  TextSearchController({this.onShowText, this.readersPlace});
 
   /// Scrolls to the row of the text with this id. The match is brought into
   /// view from there once the row is built.
+  ///
+  /// An app that shows a page at a time instead of a list has no
+  /// `TextMatchHighlight`s to scroll to: it opens the page holding [current]
+  /// here, and gives [readersPlace].
   Future<void> Function(Object id)? onShowText;
+
+  /// Says where the reader is, as a text's id and an offset into it, for an
+  /// app that shows pages. Without it, the place is taken from the rows on
+  /// the screen.
+  (Object, int)? Function()? readersPlace;
 
   List<SearchableText> _texts = const [];
   List<TextMatch> _matches = const [];
@@ -243,6 +252,13 @@ class TextSearchController extends ChangeNotifier {
   /// The current match while it is on the screen, so that typing on doesn't
   /// move away from it, or the topmost text that is.
   (int, int)? _readersPlace() {
+    if (readersPlace case final readersPlace?) {
+      final place = readersPlace();
+      if (place == null) return null;
+      final (id, start) = place;
+      final index = _texts.indexWhere((text) => text.id == id);
+      return index < 0 ? null : (index, start);
+    }
     final match = current;
     if (match != null && (_targets[match.id]?.isOnScreen ?? false)) {
       return (match.textIndex, match.start);
@@ -286,6 +302,7 @@ class TextSearchController extends ChangeNotifier {
       return;
     }
     await onShowText?.call(match.id);
+    if (readersPlace != null) return;
     // The row is built in the frame after the scroll, or a few later when
     // the list first has to measure its way there.
     for (var frame = 0; frame < 10; frame++) {

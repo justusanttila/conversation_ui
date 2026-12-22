@@ -51,6 +51,23 @@ void main() {
       SearchableText('c', 'a lamp'),
     ];
 
+    testWidgets('starts from the place an app showing pages gives', (
+      tester,
+    ) async {
+      final shown = <Object>[];
+      final search = TextSearchController(readersPlace: () => ('a', 1));
+      search
+        ..onShowText = ((id) async => shown.add((id, search.current!.start)))
+        ..open(texts)
+        ..search('lamp');
+      expect(search.current?.start, 9);
+      await tester.pump();
+      expect(shown, [('a', 9)]);
+      search.next();
+      await tester.pump();
+      expect(shown.last, ('c', 2));
+    });
+
     test('steps through every match and round again', () {
       final search = TextSearchController()
         ..open(texts)
