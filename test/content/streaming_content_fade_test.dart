@@ -181,6 +181,47 @@ void main() {
     expect(span.toPlainText(), 'bold');
   });
 
+  Future<String> streamedText(WidgetTester tester, String source) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StreamingMarkdownDocument(
+          source: source,
+          ranges: [
+            StreamingTextRange(start: 0, end: source.length, opacity: .5),
+          ],
+          blockBuilder: (_, text) => Text('static:$text'),
+        ),
+      ),
+    );
+    return tester
+        .widgetList<RichText>(find.byType(RichText))
+        .map((widget) => widget.text.toPlainText())
+        .join('|');
+  }
+
+  testWidgets('text with quotes and ampersands still fades in', (tester) async {
+    expect(
+      await streamedText(tester, '"Salt & <pepper>," she said.'),
+      '"Salt & <pepper>," she said.',
+    );
+  });
+
+  testWidgets('a line break in a paragraph reads as a space', (tester) async {
+    expect(await streamedText(tester, 'One\ntwo'), 'One two');
+    expect(await streamedText(tester, '```\none\ntwo'), contains('one\ntwo'));
+  });
+
+  testWidgets('an empty line in a code block does not end it', (tester) async {
+    expect(
+      await streamedText(tester, '```\none\n\n# two\n```\n\nAfter'),
+      'static:```\none\n\n# two\n```|After',
+    );
+    expect(
+      await streamedText(tester, '```\none\n\n# two'),
+      contains('one\n\n# two'),
+    );
+  });
+
   testWidgets('preserves ordered-list markers while streaming', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

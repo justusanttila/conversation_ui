@@ -453,8 +453,15 @@ class _StreamingMarkdownDocumentState extends State<StreamingMarkdownDocument> {
     _parsedSource = widget.source;
     final blocks = <_ParsedBlock>[];
     final separators = RegExp(r'\n[ \t]*\n').allMatches(widget.source).toList();
+    final fences = _fencedRanges(widget.source);
     var start = 0;
     for (final separator in separators) {
+      // An empty line in a code block is part of the code.
+      if (fences.any(
+        (fence) => separator.start > fence.start && separator.end <= fence.end,
+      )) {
+        continue;
+      }
       if (separator.start > start) {
         blocks.add(_makeBlock(start, separator.start, complete: true));
       }
@@ -471,6 +478,37 @@ class _StreamingMarkdownDocumentState extends State<StreamingMarkdownDocument> {
     _parsedBlocks.removeWhere((key, _) => !validKeys.contains(key));
   }
 
+  static final _fence = RegExp(r'^ {0,3}(`{3,}(?!.*`)|~{3,})(.*)$');
+
+  /// Where [source] has fenced code, from the opening fence to the end of the
+  /// closing one. A fence still being written runs to the end.
+  static List<({int start, int end})> _fencedRanges(String source) {
+    if (!source.contains('```') && !source.contains('~~~')) return const [];
+    final ranges = <({int start, int end})>[];
+    String? open;
+    var openedAt = 0;
+    var offset = 0;
+    for (final line in source.split('\n')) {
+      final match = _fence.firstMatch(line);
+      final marker = match?.group(1);
+      if (open == null) {
+        if (marker != null) {
+          open = marker;
+          openedAt = offset;
+        }
+      } else if (marker != null &&
+          marker[0] == open[0] &&
+          marker.length >= open.length &&
+          match!.group(2)!.trim().isEmpty) {
+        ranges.add((start: openedAt, end: offset + line.length));
+        open = null;
+      }
+      offset += line.length + 1;
+    }
+    if (open != null) ranges.add((start: openedAt, end: source.length));
+    return ranges;
+  }
+
   _ParsedBlock _makeBlock(int start, int end, {required bool complete}) {
     final source = widget.source.substring(start, end);
     final key = _BlockKey(start, source);
@@ -478,8 +516,11 @@ class _StreamingMarkdownDocumentState extends State<StreamingMarkdownDocument> {
     if (cached != null && cached.complete == complete) {
       return cached;
     }
+    // Quotes and ampersands stay as written, as MarkdownBody has them:
+    // escaped, they would no longer be found in the source.
     final nodes = markdown.Document(
       extensionSet: widget.extensionSet,
+      encodeHtml: false,
     ).parseLines(source.split('\n'));
     final block = _ParsedBlock(source, start, end, complete, nodes);
     _parsedBlocks[key] = block;
@@ -649,7 +690,10 @@ class _StreamingMarkdownDocumentState extends State<StreamingMarkdownDocument> {
         }
         final offset = found;
         for (var i = 0; i < text.length; i++) {
-          glyphs.add(_VisibleGlyph(text[i], block.start + offset + i, style));
+          // Outside code a line break in the source reads as a space, as in
+          // MarkdownBody.
+          final char = text[i] == '\n' && root.tag != 'pre' ? ' ' : text[i];
+          glyphs.add(_VisibleGlyph(char, block.start + offset + i, style));
         }
         cursor = offset + text.length;
         return;
