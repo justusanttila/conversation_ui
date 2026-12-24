@@ -39,6 +39,14 @@ void main() {
     expect(withMathAsText(unclosed), unclosed);
   });
 
+  test('a stray backtick does not keep the math after it from reading', () {
+    expect(withMathAsText(r'A ` mark, then $a \to b$'), 'A ` mark, then a → b');
+    expect(
+      withMathAsText(r'``code ` $\to$ `` then $\to$'),
+      r'``code ` $\to$ `` then →',
+    );
+  });
+
   test('Markdown escapes outside math are left for Markdown', () {
     const escaped = r'A \*literal\* star';
     expect(withMathAsText(escaped), escaped);

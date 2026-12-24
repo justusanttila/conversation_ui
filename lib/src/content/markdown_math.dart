@@ -42,10 +42,12 @@ String _proseWithMath(String text) {
     final char = text[index];
     if (char == '`') {
       final run = _runOf(text, index, '`');
-      final close = text.indexOf('`' * run, index + run);
+      final close = _closingRun(text, index + run, run);
       if (close < 0) {
-        out.write(text.substring(index));
-        break;
+        // A stray backtick is only a backtick; the math after it is math.
+        out.write('`' * run);
+        index += run;
+        continue;
       }
       out.write(text.substring(index, close + run));
       index = close + run;
@@ -73,6 +75,18 @@ String _proseWithMath(String text) {
     index++;
   }
   return out.toString();
+}
+
+/// Where the next run of exactly [length] backticks starts from [from] on, or
+/// -1. A longer or shorter run doesn't close a code span.
+int _closingRun(String text, int from, int length) {
+  var index = text.indexOf('`', from);
+  while (index >= 0) {
+    final run = _runOf(text, index, '`');
+    if (run == length) return index;
+    index = text.indexOf('`', index + run);
+  }
+  return -1;
 }
 
 int _runOf(String text, int index, String char) {
